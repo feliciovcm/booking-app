@@ -2,6 +2,8 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeAuth } from "../helpers/fake-auth";
+import { fakeConsent } from "../helpers/fake-consent";
+import { fakeSegment } from "../helpers/fake-segment";
 import { installFakeBooking } from "../helpers/fake-booking";
 import { renderAt } from "../helpers/render";
 
@@ -153,6 +155,25 @@ describe("CheckoutStep", () => {
     await book();
     await waitFor(() => expect(calls("checkout")).toHaveLength(1));
     expect(calls("checkout")[0].body.client).toMatchObject({ email: "avery.quinn@example.com" });
+  });
+
+  it("sends Checkout Submitted with consent once the form is valid", async () => {
+    fakeConsent.choose(["necessary", "analytics"]);
+    renderAt(CHECKOUT_URL);
+    await screen.findByRole("form", { name: "Checkout" });
+    await fillForm();
+    await book();
+    await waitFor(() => expect(fakeSegment.callsOf("track")).toEqual([["Checkout Submitted", { treatment: "prp", location: "noho" }]]));
+  });
+
+  it("sends no Checkout Submitted for a form that fails validation", async () => {
+    fakeConsent.choose(["necessary", "analytics"]);
+    renderAt(CHECKOUT_URL);
+    await screen.findByRole("form", { name: "Checkout" });
+    await fillForm({ Email: "" });
+    await book();
+    expect(await screen.findByText("Enter a valid email")).toBeInTheDocument();
+    expect(fakeSegment.callsOf("track")).toEqual([]);
   });
 
   it("still offers the link after a refresh, just without the email (state doesn't survive one)", async () => {

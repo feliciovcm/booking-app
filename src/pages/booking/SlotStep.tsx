@@ -1,5 +1,6 @@
 import { Link, Navigate } from "react-router";
 import { BookingApiError } from "../../api/booking";
+import { track } from "../../hooks/analytics";
 import { useAvailableDates, useAvailableTimes, useBookingSession, useHold } from "../../hooks/booking";
 import { useLocations, useTreatments } from "../../hooks/catalog";
 import { addDays, formatDay, formatTime, minutesUntil, todayIn } from "../../utils/time";
@@ -88,7 +89,11 @@ export function SlotStep() {
                     type="button"
                     className={`chip${hold.variables === slot.id ? " selected" : ""}`}
                     disabled={hold.isPending}
-                    onClick={() => hold.mutate(slot.id)}
+                    onClick={() =>
+                      hold.mutate(slot.id, {
+                        onSuccess: () => track("Time Held", { treatment: params.service!, location: params.location! }),
+                      })
+                    }
                   >
                     {formatTime(slot.start, timeZone)}
                   </button>

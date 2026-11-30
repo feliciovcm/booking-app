@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { z } from "zod";
 import { consultRequestSchema, submitConsultRequest, type ConsultRequestInput } from "../../api/consult";
 import { Field } from "../../components/Field";
+import { track } from "../../hooks/analytics";
 
 type Status = "idle" | "submitting" | "sent" | "failed";
 type FieldErrors = Partial<Record<keyof ConsultRequestInput, string>>;
@@ -23,6 +24,7 @@ export function ConsultPage() {
     try {
       await submitConsultRequest(parsed.data);
       setStatus("sent");
+      track("Consult Requested", {});
     } catch {
       setStatus("failed");
     }

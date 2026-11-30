@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { z } from "zod";
 import { Field } from "../../components/Field";
+import { track } from "../../hooks/analytics";
 import { useSendCode, useSession, useVerifyCode } from "../../hooks/auth";
 import { safeNext } from "../../utils/redirect";
 
@@ -46,7 +47,15 @@ export function SignInPage() {
     const parsed = codeSchema.safeParse(String(new FormData(e.currentTarget).get("code") ?? "").trim());
     if (!parsed.success) return setFieldError(parsed.error.issues[0].message);
     setFieldError(undefined);
-    verifyCode.mutate({ email, code: parsed.data }, { onSuccess: () => navigate(next, { replace: true }) });
+    verifyCode.mutate(
+      { email, code: parsed.data },
+      {
+        onSuccess: () => {
+          track("Signed In", {});
+          navigate(next, { replace: true });
+        },
+      },
+    );
   };
 
   // Each step gets its own key: both render section > form > input, and without a key React

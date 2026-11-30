@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { useTreatments } from "../../hooks/catalog";
 import { QueryState } from "../../components/QueryState";
+import { track } from "../../hooks/analytics";
 import { useFunnel } from "../../hooks/funnel";
 import { formatPrice } from "../../utils/format";
 
@@ -28,7 +29,10 @@ export function ServiceStep() {
             <button
               type="button"
               className={`option${params.service === t.slug ? " selected" : ""}`}
-              onClick={() => goTo("location", { service: t.slug, date: undefined })}
+              onClick={() => {
+                track("Treatment Selected", { treatment: t.slug });
+                goTo("location", { service: t.slug, date: undefined });
+              }}
             >
               <span className="option-title">{t.name}</span>
               <span className="option-meta">

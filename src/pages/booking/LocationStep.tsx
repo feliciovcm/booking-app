@@ -1,6 +1,7 @@
 import { Navigate } from "react-router";
 import { useLocations, useTreatments } from "../../hooks/catalog";
 import { QueryState } from "../../components/QueryState";
+import { track } from "../../hooks/analytics";
 import { useFunnel } from "../../hooks/funnel";
 import { stepUrl } from "../../routes/funnel";
 import { formatPrice } from "../../utils/format";
@@ -31,7 +32,10 @@ export function LocationStep() {
             <button
               type="button"
               className={`option${params.location === l.slug ? " selected" : ""}`}
-              onClick={() => goTo("slot", { location: l.slug, date: undefined })}
+              onClick={() => {
+                track("Clinic Selected", { treatment: params.service!, location: l.slug });
+                goTo("slot", { location: l.slug, date: undefined });
+              }}
             >
               <span className="option-title">{l.name}</span>
               <span className="muted">{l.address}</span>

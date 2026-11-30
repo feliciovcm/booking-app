@@ -6,6 +6,7 @@ import { CardError, cardSchema, tokenizeCard } from "../../api/cards";
 import { Field } from "../../components/Field";
 import { MaskedField } from "../../components/MaskedField";
 import { QueryState } from "../../components/QueryState";
+import { track } from "../../hooks/analytics";
 import { useSession } from "../../hooks/auth";
 import { useBookingSession, useCheckout, useHoldSummary } from "../../hooks/booking";
 import { useLocations, useTreatments } from "../../hooks/catalog";
@@ -72,6 +73,8 @@ export function CheckoutStep() {
     setCardError(null);
     checkout.reset();
     const { firstName, lastName, email, phone, ...card } = parsed.data;
+    // Valid and on its way (the plan's "Checkout Submitted"); Booking Completed comes from the server.
+    track("Checkout Submitted", { treatment: params.service!, location: params.location! });
 
     // 1. Card -> the vendor's tokenizer, straight from the browser. Card data stops here.
     let cardToken: string;
