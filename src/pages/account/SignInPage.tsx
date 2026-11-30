@@ -86,20 +86,22 @@ export function SignInPage() {
           {verifyCode.isPending ? "Signing in…" : "Sign in"}
         </button>
       </form>
-      <button className="button secondary" type="button" onClick={() => requestCode(email)} disabled={sendCode.isPending}>
-        Send a new code
-      </button>
-      <button
-        className="button secondary"
-        type="button"
-        onClick={() => {
-          verifyCode.reset();
-          setFieldError(undefined);
-          setStep("email");
-        }}
-      >
-        Use a different email
-      </button>
+      <div className="actions">
+        <button className="button secondary" type="button" onClick={() => requestCode(email)} disabled={sendCode.isPending}>
+          Send a new code
+        </button>
+        <button
+          className="button secondary"
+          type="button"
+          onClick={() => {
+            verifyCode.reset();
+            setFieldError(undefined);
+            setStep("email");
+          }}
+        >
+          Use a different email
+        </button>
+      </div>
     </section>
   );
 }

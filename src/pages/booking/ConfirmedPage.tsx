@@ -34,19 +34,21 @@ export function ConfirmedPage() {
       </p>
       {location && <p className="muted">{location.address}</p>}
       <p className="muted">A confirmation email is on its way.</p>
-      {session ? (
-        <Link to="/my-bookings" className="button">
-          See it in My bookings
+      <div className="actions">
+        {session ? (
+          <Link to="/my-bookings" className="button">
+            See it in My bookings
+          </Link>
+        ) : (
+          // Signing in with this email claims the booking (and any earlier ones).
+          <Link to={`/sign-in?next=${encodeURIComponent("/my-bookings")}`} state={email ? { email } : undefined} className="button">
+            See it in My bookings
+          </Link>
+        )}
+        <Link to="/book/services" className="button secondary">
+          Book another treatment
         </Link>
-      ) : (
-        // Signing in with this email claims the booking (and any earlier ones).
-        <Link to={`/sign-in?next=${encodeURIComponent("/my-bookings")}`} state={email ? { email } : undefined} className="button">
-          See it in My bookings
-        </Link>
-      )}
-      <Link to="/book/services" className="button secondary">
-        Book another treatment
-      </Link>
+      </div>
     </section>
   );
 }

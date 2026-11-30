@@ -60,6 +60,10 @@ button, input, textarea { font: inherit; }
   display: inline-block; border: none; border-radius: 999px; padding: 12px 20px; cursor: pointer;
   background: var(--accent); color: var(--accent-text); text-decoration: none; text-align: center;
 }
+/* A row of buttons: spaced, wrapping on narrow screens. */
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.actions .button { margin-top: 0; }
+input[readonly] { background: var(--border); color: var(--muted); cursor: not-allowed; }
 .button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); margin-top: 12px; }
 .button:disabled { opacity: 0.6; cursor: default; }
 

@@ -419,6 +419,16 @@ describe("signed-in users", () => {
     expect(bookings.rows).toMatchObject([{ status: "confirmed", userId: "u-avery" }]);
   });
 
+  it("only books a signed-in user with their own email (case doesn't matter)", async () => {
+    // token-avery's account email is "Avery.Quinn@example.com"; CLIENT uses the lowercase form.
+    const { sessionId } = await held();
+    const other = await call(await checkoutBody(sessionId, { client: { ...CLIENT, email: "someone.else@example.com" } }), as("token-avery"));
+    expect(other).toMatchObject({ status: 400, body: { error: { code: "EMAIL_MISMATCH" } } });
+    expect(bookings.rows).toEqual([]);
+
+    expect(await call(await checkoutBody(sessionId), as("token-avery"))).toMatchObject({ status: 200 });
+  });
+
   it("treats the publishable key as a bearer token as a guest (that's what supabase-js sends signed out)", async () => {
     const { sessionId } = await held();
     expect(await call(await checkoutBody(sessionId), as(KEY))).toMatchObject({ status: 200 });

@@ -228,6 +228,11 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
           // 0. Signed in? Then the booking is theirs. A bad token stops here, before any vendor call.
           const user = await currentUser();
           if (user === "invalid") return signInAgain();
+          // Signed in, the booking is made with the account's email (the form locks it; this
+          // is the real rule). Keeps "my bookings" and the vendor's client record on one address.
+          if (user?.email && body.client.email.toLowerCase() !== user.email.toLowerCase()) {
+            return fail(400, "EMAIL_MISMATCH", "Signed in, you can only book with your account's email.");
+          }
 
           // 1. Seen this key before? Confirmed: answer from our table, no vendor call.
           //    Expired: that attempt is over; the browser makes a new key after picking a time.
