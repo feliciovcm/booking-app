@@ -139,6 +139,22 @@ describe("CheckoutStep", () => {
     expect(await screen.findByRole("link", { name: "See it in My bookings" })).toHaveAttribute("href", "/my-bookings");
   });
 
+  it("uses the account's email when signed in, read-only, and books with it", async () => {
+    fakeAuth.signInAs("avery.quinn@example.com");
+    renderAt(CHECKOUT_URL);
+    await screen.findByRole("form", { name: "Checkout" });
+
+    const email = await screen.findByLabelText("Email");
+    await waitFor(() => expect(email).toHaveValue("avery.quinn@example.com"));
+    expect(email).toHaveAttribute("readonly");
+    expect(screen.getByText(/Signed in as avery.quinn@example.com/)).toBeInTheDocument();
+
+    await fillForm({ Email: "" }); // nothing to type: the field is locked
+    await book();
+    await waitFor(() => expect(calls("checkout")).toHaveLength(1));
+    expect(calls("checkout")[0].body.client).toMatchObject({ email: "avery.quinn@example.com" });
+  });
+
   it("still offers the link after a refresh, just without the email (state doesn't survive one)", async () => {
     renderAt("/book/confirmed?service=prp&location=noho&at=2026-11-25T14%3A00%3A00.000Z");
     await userEvent.click(await screen.findByRole("link", { name: "See it in My bookings" }));

@@ -77,8 +77,8 @@ Great Many's vendor is **Boulevard** (confirmed). `mock-boulevard` copies a subs
 | 4 | Checkout: client info, card token, `checkoutCart`, our `bookings` row with idempotency key | Both | **Done**, merged into `main` (`175500f`): server deployed, UI checked in the browser |
 | 5 | `boulevard-webhook` **edge function**: HMAC check, `webhook_events`, settle `held` bookings, reschedules and cancellations, reconciliation job, an optional forward to automations | Claude (step by step, tests first) | **Done**, deployed 2026-11-25 (branches `step-5-webhooks`, `step-5-retries`) |
 | 5b | **n8n**: self-hosted in Docker, reached through a Cloudflare quick tunnel, one ops flow fed by step 5's forward, workflow JSON in git | User (guided) | **Done** 2026-11-27 |
-| 6 | Auth (6-digit email code) + "My bookings" page (RLS: own rows), bookings linked at checkout and claimed by verified email | Claude (step by step) | In progress |
-| 7 | **Segment**: typed `track()` with consent gate in the browser, server-side events from checkout and webhooks, event spec | Both | To do |
+| 6 | Auth (6-digit email code) + "My bookings" page (RLS: own rows), bookings linked at checkout and claimed by verified email | Claude (step by step) | **Done** 2026-11-30 (branch `step-6-auth`), `booking` v11 deployed, checked in the browser |
+| 7 | **Segment**: typed `track()` with consent gate in the browser, server-side events from checkout and webhooks, event spec | Claude (step by step) | In progress |
 | 8 | Klaviyo as a **Segment destination**: "Booking Completed" flow, reminders (Comms 2.0) | User | To do |
 | 9 | Wrap-up: CI with all checks, README, CLAUDE.md with guardrails, "playground to production" checklist and review guide, staging vs production (Boulevard sandbox, second Supabase project), secrets rules, final talking points | Claude | To do |
 
@@ -109,8 +109,10 @@ Folders in `src/` are layers. Within each layer, one file per domain.
 - **Review fixes:** the slot step now validates the treatment, and the back button no longer uses browser history.
 
 ## Current repo state (when this was written)
-- **Branch:** `step-5-webhooks`, cut from `main` at `175500f` (step 4 merged).
-- **Not committed:** doc updates (PLAN.md, INTERVIEW.md, PROGRESS.md, `docs/`).
+- **Branch:** `step-6-auth` at `237c38b`, 5 commits ahead of `main` (not merged yet). Steps 5 and 5b are already in `main` (`step-5-retries` merged).
+- **Deployed:** migrations through `20261124174813`; functions `booking` v11, `mock-boulevard`, `boulevard-webhook`, `webhook-jobs`; custom SMTP through Resend with code templates.
+- **Not committed:** INTERVIEW.md and PROGRESS.md (untracked on purpose).
+- **Next:** step 7 (Segment).
 
 ## Checks (run all before calling a step done)
 
@@ -367,7 +369,7 @@ npx supabase test db --remote --yes
 5. **Version control:** export the workflow JSON into `automations/n8n/` (`docker exec n8n n8n export:workflow --all --output=/home/node/.n8n/export` or download it from the UI). Credentials are referenced, not included. Commit it.
 6. **Production notes for the interview:** Postgres instead of the default SQLite, a fixed `N8N_ENCRYPTION_KEY`, queue mode with workers to scale, git-backed workflows, an error workflow that alerts, an owner per workflow, and n8n Cloud vs self-hosting trade-offs. See INTERVIEW.md, "n8n: what to know".
 
-## Next: step 6 (auth and My bookings)
+## Step 6 (auth and My bookings): done 2026-11-30
 
 **Decisions (2026-11-27):**
 - **Linking, both ways, server only:** checkout sets `user_id` when the request carries a valid user token (verified with `auth.getUser`; a bad token is a 401, never a silent guest). A `claim` action on `booking` links rows with no `user_id` whose email matches the user's **verified** email (case-insensitive, `ilike` wildcards escaped). My bookings calls it on load, so it's idempotent.
@@ -383,12 +385,38 @@ npx supabase test db --remote --yes
 3. **Done: My bookings** (235 tests, build 620.1 kB). `/my-bookings` redirects signed-out visitors to sign-in and back. `useMyBookings` claims first (a failed claim still lists, with a note), then reads through RLS with an explicit `user_id` filter (states intent, uses `bookings_user_id_idx`) and only `confirmed`/`cancelled`. Upcoming vs past and cancelled, in the clinic's time zone; empty state links to booking. The header shows My bookings and Sign out; sign-out drops `my-bookings` from the query cache. Lint caught `Date.now()` in render (React Compiler purity), so "now" is read once on mount. Original scope: tests for claim then list, upcoming vs past, empty state, signed-out redirect.
 4. **Done: confirmation page link** (238 tests). Checkout navigates with `state: { email }`; the confirmation URL is unchanged. "See it in My bookings" goes straight to `/my-bookings` when signed in, otherwise to `/sign-in?next=%2Fmy-bookings` with the email in state (prefilled there). After a refresh the state is gone, so the link still works but without the prefill.
 5. **Deploy and dashboard** (in progress 2026-11-28). `booking` deployed; `smoke-booking.sh` 19/19, `claim` signed out is `SIGN_IN_REQUIRED`, a forged token is `SIGN_IN_AGAIN`. Check 1 passed: a guest booking appeared in My bookings after sign-in, and the row has a `user_id`. **Gotcha:** with Supabase's built-in email sender the templates are locked ("Set up custom SMTP to edit their subject and body"), so the default emails only send a link; the first one ("Confirm signup", not "Magic Link") signed the user in through the Site URL and landed on `/book/services`. Fix: custom SMTP through **Resend** (`smtp.resend.com:465`, user `resend`, password = API key, sender `onboarding@resend.dev`, which only delivers to the Resend account's own email without a verified domain), then `{{ .Token }}` in both Confirm signup and Magic Link. The code sign-in then worked. Original scope: Magic Link template gets `{{ .Token }}`, deploy `booking`, then a manual browser run: book as a guest, sign in with the code, see it in My bookings; book while signed in.
-6. **Final gates:** all Checks above, `npm run build`, and INTERVIEW.md notes (linking by verified email, why not a policy on email, OTP vs magic link).
+5b. **Done 2026-11-30, from the browser run:** all four checks passed. Follow-ups: signed in, checkout prefills the account email **read-only** (not `disabled`, which would drop it from the form data; `key` remounts it once the session loads), and `booking` enforces it (400 `EMAIL_MISMATCH`, case-insensitive) since a locked field is only a hint. Buttons on the confirmation and sign-in pages sit in a new `.actions` row (they had no gap). 240 tests. Needs a `booking` redeploy. Note: the project doesn't use Prettier; don't run it (its defaults rewrap unrelated lines).
+6. **Done: final gates** (2026-11-30, at `237c38b`): lint, typecheck and functions typecheck clean; 240 tests; build 620.7 kB; `probe:rls` all pass; smoke tests mock 13/13, booking 19/19, webhooks 14/14. Advisors: one warning, "Leaked password protection disabled", which doesn't apply (no passwords, email code only; it's also a paid-plan feature). pgTAP not rerun (Docker was off); step 6 has no migrations and it last passed 37/37. Original scope: all Checks above, `npm run build`, and INTERVIEW.md notes (linking by verified email, why not a policy on email, OTP vs magic link).
+
+## Next: step 7 (Segment)
+
+**Decisions (2026-11-30):**
+- **A real free Segment workspace** with two sources: a JavaScript source (browser write key, public, `VITE_SEGMENT_WRITE_KEY`) and an HTTP API source (server write key, a secret, `SEGMENT_WRITE_KEY`). Separate keys, so the public one can't send "server" events into the server source.
+- **Consent with vanilla-cookieconsent 3.x** (MIT, typed): an opt-in banner with "necessary" (read-only) and "analytics" categories, stored in its `cc_cookie` (182 days, `SameSite=Lax`). No analytics.js is loaded and no browser event is sent until analytics is accepted; withdrawing reloads the page so nothing keeps sending. A "Cookie preferences" link in the footer reopens it (`showPreferences()`).
+- **Server events always go out** (bookings are operational) and carry the visitor's choice in `context.consent.categoryPreferences`, so destinations can filter. Segment's docs couldn't be fetched (the site refuses automated readers), so the payload shape is verified in Segment's debugger at deploy (gate below), not assumed.
+- **Health data:** the treatment only travels in **server** events. Browser events carry the step and the clinic, never the treatment. The tracking plan marks treatment as "warehouse and BAA-covered tools only, never ad destinations". No email or name goes to Segment in this step (Klaviyo in step 8 will force that decision; see open question).
+- **One visitor, joined up:** the browser sends Segment's `anonymousId` and its consent with checkout; signed in, `userId` is the auth user id (`identify` on sign-in, `reset` on sign-out). Bookings store `analytics_anonymous_id` and `analytics_consent` so webhook-driven events (rescheduled, cancelled, a lost-response confirmation) join the same visitor later. A guest without consent has no anonymousId; the server then uses `booking:<id>`.
+- **Dedup:** every server event has a deterministic `messageId` (e.g. `booking-completed:<booking id>`), so a confirmation sent by both checkout and a webhook or reconciliation counts once.
+- **UTM:** analytics.js picks `utm_*` from the landing URL; checkout passes them on, and the server event sets `context.campaign`. Closes the open item from step 3.
+- **Delivery:** one try with a 5 s timeout, failures logged, never blocking a booking (same trade-off as the automations forward; the outbox note applies).
+- **Who:** Claude writes it all, step by step.
+
+**Open question for step 8:** Klaviyo profiles are keyed by email. Sending email plus a hair-loss treatment to Klaviyo is health data in a marketing tool. Options: email-only `identify` with no treatment, a BAA with Klaviyo, or Klaviyo fed only operational messages. Decide before step 8.
+
+**Implementation steps** (each leaves the app working; gate after each: `npm run lint`, `npm run typecheck`, `npm test`, plus the step's own tests; baseline is 240 tests, build 620.7 kB):
+1. **Tracking plan** (`docs/tracking-plan.md`): every event, its properties and types, who sends it (browser or server), and which destinations may get each property. Typed event definitions on each side generated by hand from it (`src/lib/tracking-plan.ts`, `supabase/functions/_shared/tracking-plan.ts`).
+2. **Consent banner** (`src/lib/consent.ts` wrapping vanilla-cookieconsent, init in `App`, footer link): tests with the library faked (nothing loads before consent, accept, reject, withdraw).
+3. **Browser analytics** (`src/lib/analytics.ts`: loads `@segment/analytics-next` only after consent; `page()` per route, the funnel events, `identify`/`reset` with auth; `anonymousId()` for checkout): tests with a fake loader.
+4. **Server sender** (`_shared/segment.ts`: `/v1/track` with Basic auth, `messageId`, `context.consent`, `context.campaign`, 5 s timeout, never throws, logs without personal data): tests.
+5. **Checkout events** (migration for `analytics_anonymous_id` and `analytics_consent` on bookings; `booking` accepts an optional `analytics` block; sends `Booking Completed`): handler tests, pgTAP for the new columns.
+6. **Webhook and reconciliation events** (`Booking Rescheduled`, `Booking Cancelled`, and `Booking Completed` for lost responses, using the stored identity): processor and jobs tests.
+7. **Deploy and check** (user: Segment workspace and both sources, the two write keys; `db push`, deploy `booking`, `boulevard-webhook`, `webhook-jobs`): in Segment's debugger, nothing before consent, page and funnel events after, and `Booking Completed` from the server with the right identity and `context.consent`.
+8. **Final gates** and INTERVIEW.md notes.
 
 ## Open items and later
 - **Move to a local Supabase stack** (`supabase start`) and seed data to `seed.sql`. That includes the vendor mappings, which differ per environment (sandbox vs production Boulevard ids).
 - **Offer:** add `--yes` to the `db:test` script only, if the user wants it.
-- **Decide whether to keep `utm_*` params through the funnel** for attribution (step 7).
+- ~~Decide whether to keep `utm_*` params through the funnel~~: yes, through analytics.js and `context.campaign` (step 7 plan).
 - **Bundle size** (~600 kB, mostly supabase-js): code-split later.
 - **Optional:** column-level grants on `bookings`, and a `user_id` with an `auth.uid()` check on `consult_requests`.
 - **Retention:** a job to clear `webhook_events.payload` after processing (it contains personal data).

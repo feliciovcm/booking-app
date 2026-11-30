@@ -6,6 +6,7 @@ import { CardError, cardSchema, tokenizeCard } from "../../api/cards";
 import { Field } from "../../components/Field";
 import { MaskedField } from "../../components/MaskedField";
 import { QueryState } from "../../components/QueryState";
+import { useSession } from "../../hooks/auth";
 import { useBookingSession, useCheckout, useHoldSummary } from "../../hooks/booking";
 import { useLocations, useTreatments } from "../../hooks/catalog";
 import { useFunnel } from "../../hooks/funnel";
@@ -42,6 +43,8 @@ export function CheckoutStep() {
   const session = useBookingSession(treatment?.slug, location?.slug);
   const summary = useHoldSummary(session);
   const checkout = useCheckout(session, params.service ?? "", params.location ?? "");
+  // Signed in, you book with your account's email (the server enforces it too).
+  const accountEmail = useSession().session?.user.email;
 
   const [errors, setErrors] = useState<FieldErrors>({});
   const [cardError, setCardError] = useState<string | null>(null);
@@ -128,7 +131,19 @@ export function CheckoutStep() {
             <h2>Your details</h2>
             <Field name="firstName" label="First name" autoComplete="given-name" error={errors.firstName} />
             <Field name="lastName" label="Last name" autoComplete="family-name" error={errors.lastName} />
-            <Field name="email" label="Email" type="email" autoComplete="email" error={errors.email} />
+            {/* readOnly, not disabled: a disabled input is left out of the form data. The key
+                remounts it with the value once the session has loaded. */}
+            <Field
+              key={accountEmail ?? "guest"}
+              name="email"
+              label="Email"
+              type="email"
+              autoComplete="email"
+              defaultValue={accountEmail}
+              readOnly={Boolean(accountEmail)}
+              error={errors.email}
+            />
+            {accountEmail && <p className="muted small">Signed in as {accountEmail}. To book with another email, sign out first.</p>}
             <Field name="phone" label="Mobile phone (optional)" type="tel" autoComplete="tel" error={errors.phone} />
 
             <h2>Card on file</h2>
