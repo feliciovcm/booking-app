@@ -1,5 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
+import { fakeConsent } from "./fake-consent";
 
-afterEach(() => cleanup());
+// The cookie banner is faked everywhere, so no test injects the real one into the DOM.
+vi.mock("vanilla-cookieconsent", () => import("./fake-consent"));
+
+afterEach(() => {
+  cleanup();
+  fakeConsent.reset();
+});

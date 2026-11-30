@@ -1,5 +1,6 @@
 import { Link, Outlet } from "react-router";
 import { AuthNav } from "../components/AuthNav";
+import { SiteFooter } from "../components/SiteFooter";
 
 /** Pages outside the funnel (sign-in, My bookings): the same header, no progress bar or back step. */
 export function AccountLayout() {
@@ -15,6 +16,7 @@ export function AccountLayout() {
       <main className="content">
         <Outlet />
       </main>
+      <SiteFooter />
     </div>
   );
 }
