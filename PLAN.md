@@ -79,7 +79,7 @@ Great Many's vendor is **Boulevard** (confirmed). `mock-boulevard` copies a subs
 | 5b | **n8n**: self-hosted in Docker, reached through a Cloudflare quick tunnel, one ops flow fed by step 5's forward, workflow JSON in git | User (guided) | **Done** 2026-11-27 |
 | 6 | Auth (6-digit email code) + "My bookings" page (RLS: own rows), bookings linked at checkout and claimed by verified email | Claude (step by step) | **Done** 2026-11-30 (branch `step-6-auth`), `booking` v11 deployed, checked in the browser |
 | 7 | **Segment**: typed `track()` in the browser, server-side events from checkout, webhooks and reconciliation, tracking plan (consent banner built, then dropped for a US demo) | Claude (step by step) | **Done** 2026-12-01 (branch `step-7-segment`), verified in Segment's debugger |
-| 8 | Klaviyo as a **Segment destination**: "Booking Completed" flow, reminders (Comms 2.0) | User | To do |
+| 8 | Klaviyo as a **Segment destination**: one "Booking Completed" confirmation flow; email and treatment on the server event | User (guided) | **Done** 2026-12-01 (branch `step-8-klaviyo`), `booking` v14 deployed, confirmation email received |
 | 9 | Wrap-up: CI with all checks, README, CLAUDE.md with guardrails, "playground to production" checklist and review guide, staging vs production (Boulevard sandbox, second Supabase project), secrets rules, final talking points | Claude | To do |
 | 10 | *Optional:* **`quiz_events`**, a first-party funnel log like Great Many's (insert-only table, written by the `booking` function, retention job, funnel view, pgTAP) | Claude | Optional, after step 9 |
 
@@ -414,14 +414,38 @@ npx supabase test db --remote --yes
 7. **Done: deploy and check** (2026-12-01). A free Segment workspace (US region) with two sources: JavaScript (`VITE_SEGMENT_WRITE_KEY` in `.env.local`, public) and HTTP API (`SEGMENT_WRITE_KEY` as a function secret); the two keys were confirmed different by comparing hashes. Migration pushed, types regenerated, `booking` v13, `boulevard-webhook` v8, `webhook-jobs` v8. In Segment's debugger: the smoke chain's `Booking Completed`, `Rescheduled` and `Cancelled` arrived with the planned properties, `messageId`s and the `booking:<id>` fallback (**the payload shape we couldn't check in the docs is confirmed**); a browser booking showed page and funnel events with `service=` scrubbed from URLs, and its server `Booking Completed` carried the **same anonymousId** as the browser, which is also stored on the row.
 8. **Done: final gates** (2026-12-01): lint, typecheck, functions typecheck clean; 277 tests; build 627.4 kB; `probe:rls` all pass; advisors only the known leaked-password warning (not applicable); pgTAP 41/41 (3 files); smoke tests mock 13/13, booking 19/19, webhooks 14/14.
 
-## Next: step 8 (Klaviyo), decisions pending
+## Step 8 (Klaviyo): done 2026-12-01
 
-Asked on 2026-12-01, not answered yet (the user compacted and merged first). Decide these before writing code:
-1. **What Klaviyo may receive.** It needs the email to send anything, and email plus a hair-loss treatment in a marketing tool is health data (Klaviyo generally doesn't sign BAAs; check). Options: (a) **email, no treatment** (recommended: email, clinic, time, booking id; a Segment destination filter drops `treatment`); (b) email and treatment (only with a BAA or legal sign-off); (c) no email in Segment, our server calls Klaviyo's API directly (breaks "Segment as the single source").
-2. **Which flows:** booking confirmation (on Booking Completed), a reminder 1 day before (a date flow on a profile property `next_appointment_at`, moved by reschedules, cleared by cancellations), a cancellation follow-up (on Booking Cancelled). Any or all.
-3. **Who sets up Klaviyo:** the user, guided step by step (recommended, as with n8n), or Claude writes a setup guide only. Either way Claude writes the code side: a server `identify` with the email (and `next_appointment_at`) through the HTTP API source, which changes the tracking plan's rule 3 ("no email in Segment").
+Decided 2026-12-01 (kept small, a demo):
+1. **Klaviyo gets email and treatment.** The server's Booking Completed carries the email in
+   `context.traits.email` (tracking plan, rule 3). Treatment is health data: in production
+   this needs a BAA with Klaviyo or legal sign-off, otherwise drop `treatment` with a
+   destination filter.
+2. **One flow:** the booking confirmation, triggered by Booking Completed. Reminder and
+   cancellation follow-up are talking points, not built.
+3. **The user sets up Klaviyo, guided.** Code side: `email` on `ServerTrack`
+   (`_shared/segment.ts`), sent by checkout only. Reconciliation and webhook-confirmed
+   bookings (rare: a lost checkout response) send no email, so they get no confirmation.
 
-Klaviyo connects to the **server** source only. The free plan is enough for the demo.
+Setup:
+1. Deploy `booking` (checkout now sends the email).
+2. Klaviyo (free account): Settings > API keys > create a **private** key with full access
+   to Events and Profiles. Never in git or a `VITE_` variable.
+3. Segment: Connections > Destinations > add **Klaviyo (Actions)**, connect it to the
+   **server** source only, paste the private key. Mappings: keep **Track Event**, set its
+   trigger to `Event Name is Booking Completed`; check that the profile email maps from
+   `context.traits.email`. Turn off the other mappings. Enable the destination.
+4. Book once in the app with your own email. Segment's destination tab shows the delivery;
+   Klaviyo > Analytics > Metrics shows **Booking Completed**, with a profile for the email.
+5. Klaviyo > Flows > Create from scratch, trigger: metric **Booking Completed**. Add an
+   email: "Your appointment is booked", body with `{{ event.treatment }}`,
+   `{{ event.location }}` and `{{ event.start }}`. Set the email to **Live**.
+6. Book again: the confirmation email arrives.
+
+Gotchas hit: a custom-scope Klaviyo key fails Segment's credential check with 403 (used a
+full-access key; scope it down in production). The mapping picker only lists fields of the
+loaded sample event: load a real Booking Completed from the source to pick
+`context.traits.email`. A path typed as text is sent as a fixed string.
 
 ## Optional: step 10 (`quiz_events`, a first-party funnel log)
 

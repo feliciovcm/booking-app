@@ -18,6 +18,8 @@ export type ServerTrack<E extends ServerEventName = ServerEventName> = {
   /** Deterministic (messageIdFor), so the same booking event counts once. */
   messageId: string;
   campaign?: Campaign;
+  /** Booking Completed only: lets Klaviyo find or create the profile (docs/tracking-plan.md, rule 3). */
+  email?: string;
 };
 
 export type Segment = { track<E extends ServerEventName>(input: ServerTrack<E>, log: Log): Promise<void> };
@@ -37,7 +39,7 @@ export function createSegment(config: {
   const now = config.now ?? (() => new Date());
 
   return {
-    async track({ event, properties, identity, fallbackAnonymousId, messageId, campaign }, log) {
+    async track({ event, properties, identity, fallbackAnonymousId, messageId, campaign, email }, log) {
       if (!config.writeKey) return;
 
       // Segment needs userId or anonymousId. Send both when we have both, so Segment joins
@@ -54,6 +56,7 @@ export function createSegment(config: {
         timestamp: now().toISOString(),
         context: {
           ...(hasCampaign ? { campaign } : {}),
+          ...(email ? { traits: { email } } : {}),
           library: { name: "great-many-demo-edge", version: "1" },
         },
       };

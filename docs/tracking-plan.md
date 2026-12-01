@@ -24,8 +24,10 @@ Names follow Segment's spec: Object + past-tense Action ("Booking Completed").
    - page events are sent with the `service` query parameter removed from `url`, `path`,
      `search` and `referrer`. A destination filter can drop a property, not the treatment
      inside a URL, so without this the filters above would leak.
-3. **No direct personal data in Segment** (no email, name or phone) in this step. Identity is
-   the auth user id or Segment's anonymous id. Step 8 (Klaviyo) has to decide on email.
+3. **Email only on the server's Booking Completed (decided 2026-12-01, for Klaviyo).** It
+   goes in `context.traits.email`, so Klaviyo can find the profile and send the confirmation.
+   No name or phone anywhere, and no email in browser events. Identity is still the auth user
+   id or Segment's anonymous id.
 4. **One visitor.** Signed in: `userId` is the Supabase auth user id (`identify` on sign-in,
    `reset` on sign-out). Before that: Segment's `anonymousId`. The browser passes its
    `anonymousId` to checkout; bookings store it, so later server events (from Boulevard
@@ -90,9 +92,10 @@ Names follow Segment's spec: Object + past-tense Action ("Booking Completed").
 | Property or event | Warehouse | Product analytics (GA4) | Klaviyo | Ad platforms |
 |---|---|---|---|---|
 | Page and browser track events | yes | yes (without `treatment`) | no | without `treatment` |
-| `treatment` (browser or server) | yes | **no** (GA4 has no BAA) | decide in step 8 | **never** |
-| `location`, `start`, `booking_id` | yes | yes | decide in step 8 | `location` only |
-| Server booking events | yes | yes (without `treatment`) | decide in step 8 | conversion only, no properties |
+| `treatment` (browser or server) | yes | **no** (GA4 has no BAA) | yes, server source only (needs a BAA in production) | **never** |
+| `location`, `start`, `booking_id` | yes | yes | yes | `location` only |
+| Server booking events | yes | yes (without `treatment`) | Booking Completed only | conversion only, no properties |
+| `context.traits.email` (Booking Completed) | yes | **no** | yes | **never** |
 
 In Segment, enforce this per destination with destination filters or by not connecting a
 destination to the server source. Protocols (a paid tier) can block events that don't match

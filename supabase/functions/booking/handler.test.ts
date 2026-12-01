@@ -505,6 +505,7 @@ describe("analytics: Booking Completed from checkout", () => {
         identity: { userId: null, anonymousId: "anon-123" },
         fallbackAnonymousId: "booking:b1",
         messageId: "booking-completed:b1",
+        email: CLIENT.email, // Klaviyo needs it to send the confirmation
         campaign: { source: "instagram", medium: "paid" },
       },
     ]);

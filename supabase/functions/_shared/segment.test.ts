@@ -63,6 +63,12 @@ describe("Segment server sender", () => {
     expect(body.context).not.toHaveProperty("campaign");
   });
 
+  it("puts the email in context.traits when given, where Klaviyo looks for it", async () => {
+    const { segment, requests, log } = setup();
+    await segment.track({ ...COMPLETED, email: "avery@example.com" }, log);
+    expect((await requests[0].json()).context.traits).toEqual({ email: "avery@example.com" });
+  });
+
   it("sends only the userId when there's no browser id: it's enough for Segment", async () => {
     const { segment, requests, log } = setup();
     await segment.track({ ...COMPLETED, identity: { userId: "u-avery", anonymousId: null } }, log);

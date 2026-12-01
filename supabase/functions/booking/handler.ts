@@ -307,6 +307,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
                 identity: { userId: user?.id ?? row.userId, anonymousId: row.analyticsAnonymousId },
                 fallbackAnonymousId: `booking:${row.id}`,
                 messageId: messageIdFor("Booking Completed", row.id),
+                email: body.client.email, // for Klaviyo's confirmation flow
                 ...(body.analytics?.campaign ? { campaign: body.analytics.campaign } : {}),
               },
               log,
