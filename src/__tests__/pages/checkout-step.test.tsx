@@ -2,7 +2,6 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeAuth } from "../helpers/fake-auth";
-import { fakeConsent } from "../helpers/fake-consent";
 import { fakeSegment } from "../helpers/fake-segment";
 import { installFakeBooking } from "../helpers/fake-booking";
 import { renderAt } from "../helpers/render";
@@ -104,6 +103,7 @@ describe("CheckoutStep", () => {
       idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
       client: { firstName: "Avery", lastName: "Quinn", email: "avery.quinn@example.com", phone: "+12125550123" },
       cardToken: "tok-fake-1",
+      analytics: { anonymousId: "anon-123" }, // Segment's id, to join the browser visit; no card data
     });
     expect(JSON.stringify(fake.state.calls)).not.toContain("4242");
   });
@@ -157,8 +157,7 @@ describe("CheckoutStep", () => {
     expect(calls("checkout")[0].body.client).toMatchObject({ email: "avery.quinn@example.com" });
   });
 
-  it("sends Checkout Submitted with consent once the form is valid", async () => {
-    fakeConsent.choose(["necessary", "analytics"]);
+  it("sends Checkout Submitted once the form is valid", async () => {
     renderAt(CHECKOUT_URL);
     await screen.findByRole("form", { name: "Checkout" });
     await fillForm();
@@ -166,8 +165,37 @@ describe("CheckoutStep", () => {
     await waitFor(() => expect(fakeSegment.callsOf("track")).toEqual([["Checkout Submitted", { treatment: "prp", location: "noho" }]]));
   });
 
+  it("sends the analytics block: Segment's anonymousId and the landing page's campaign", async () => {
+    renderAt(`${CHECKOUT_URL}&utm_source=instagram&utm_campaign=spring`);
+    await screen.findByRole("form", { name: "Checkout" });
+    await fillForm();
+    await book();
+    await waitFor(() => expect(calls("checkout")).toHaveLength(1));
+    expect(calls("checkout")[0].body.analytics).toEqual({ anonymousId: "anon-123", campaign: { source: "instagram", name: "spring" } });
+  });
+
+  it("still books when an ad blocker stops Segment, sending only the campaign", async () => {
+    fakeSegment.state.blocked = true;
+    renderAt(`${CHECKOUT_URL}&utm_source=instagram`);
+    await screen.findByRole("form", { name: "Checkout" });
+    await fillForm();
+    await book();
+    await waitFor(() => expect(calls("checkout")).toHaveLength(1), { timeout: 3000 });
+    expect(calls("checkout")[0].body.analytics).toEqual({ campaign: { source: "instagram" } });
+    expect(await screen.findByText("You're booked")).toBeInTheDocument();
+  });
+
+  it("sends no analytics block without Segment or a campaign", async () => {
+    vi.stubEnv("VITE_SEGMENT_WRITE_KEY", "");
+    renderAt(CHECKOUT_URL);
+    await screen.findByRole("form", { name: "Checkout" });
+    await fillForm();
+    await book();
+    await waitFor(() => expect(calls("checkout")).toHaveLength(1));
+    expect(calls("checkout")[0].body).not.toHaveProperty("analytics");
+  });
+
   it("sends no Checkout Submitted for a form that fails validation", async () => {
-    fakeConsent.choose(["necessary", "analytics"]);
     renderAt(CHECKOUT_URL);
     await screen.findByRole("form", { name: "Checkout" });
     await fillForm({ Email: "" });

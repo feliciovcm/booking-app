@@ -1,6 +1,6 @@
 // Browser events, as defined in docs/tracking-plan.md. Change that file first.
-// They only exist after analytics consent. `treatment` is health information: in Segment
-// it may reach only the warehouse and BAA-covered tools (see the plan's rule 2).
+// `treatment` is health information: in Segment it may reach only the warehouse and
+// BAA-covered tools (see the plan's rule 2).
 
 export type BrowserEvents = {
   "Treatment Selected": { treatment: string };

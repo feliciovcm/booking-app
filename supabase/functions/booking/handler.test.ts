@@ -5,6 +5,7 @@
 // Step 4 adds checkout: the bookings table is faked in memory (the real one is in index.ts).
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AutomationEvent } from "../_shared/automations.ts";
+import type { ServerTrack } from "../_shared/segment.ts";
 import { BookingError, type BookingProvider } from "../_shared/booking-provider.ts";
 import { clearTokenCache, createBoulevard } from "../_shared/boulevard.ts";
 import { createHandler as createMock } from "../mock-boulevard/handler.ts";
@@ -75,6 +76,7 @@ let bookings: ReturnType<typeof memoryBookings>;
 let mock: ReturnType<typeof createMock>;
 let deps: Deps;
 let forwarded: AutomationEvent[];
+let tracked: ServerTrack[];
 
 // Access tokens the fake Auth knows. The publishable key is not one of them: it means "guest".
 const USERS: Record<string, AuthUser> = {
@@ -92,6 +94,7 @@ beforeEach(() => {
   clock = { now: Date.parse("2026-11-24T12:00:00Z") };
   bookings = memoryBookings();
   forwarded = [];
+  tracked = [];
   mock = createMock({
     clientId: "app",
     clientSecret: "c2VjcmV0",
@@ -129,6 +132,7 @@ beforeEach(() => {
       acme: () => acme,
     },
     forward: (event) => forwarded.push(event),
+    track: (input) => tracked.push(input),
     users: { fromToken: async (token) => USERS[token] ?? null },
     sink: { log: push, warn: push, error: push },
   };
@@ -313,6 +317,7 @@ describe("checkout", () => {
         // The vendor's own session id (our id minus its "boulevard|" prefix), for reconciliation.
         providerSessionId: sessionId.slice("boulevard|".length),
         userId: null, // a guest: nobody was signed in
+        analyticsAnonymousId: null, // this checkout sent no analytics block
       },
     ]);
     // Our slugs and ids only: automations never see client data or vendor ids.
@@ -455,6 +460,7 @@ describe("signed-in users", () => {
       providerBookingId: `appt-${id}`,
       providerSessionId: `cart-${id}`,
       userId,
+      analyticsAnonymousId: null,
     });
 
     it("links guest bookings made with the user's verified email, ignoring case", async () => {
@@ -482,5 +488,68 @@ describe("signed-in users", () => {
       expect(await call({ action: "claim" }, as("token-unverified"))).toMatchObject({ status: 403, body: { error: { code: "EMAIL_NOT_VERIFIED" } } });
       expect(bookings.rows[0].userId).toBeNull();
     });
+  });
+});
+
+describe("analytics: Booking Completed from checkout", () => {
+  const analytics = { anonymousId: "anon-123", campaign: { source: "instagram", medium: "paid" } };
+
+  it("sends Booking Completed once confirmed, with the treatment, the browser's identity and campaign", async () => {
+    const { sessionId, hold } = await held();
+    await call(await checkoutBody(sessionId, { analytics }));
+
+    expect(tracked).toEqual([
+      {
+        event: "Booking Completed",
+        properties: { booking_id: "b1", treatment: "prp", location: "noho", start: hold.start, provider: "boulevard", source: "checkout", signed_in: false },
+        identity: { userId: null, anonymousId: "anon-123" },
+        fallbackAnonymousId: "booking:b1",
+        messageId: "booking-completed:b1",
+        campaign: { source: "instagram", medium: "paid" },
+      },
+    ]);
+    // Kept on the booking, for events the server sends later (webhooks).
+    expect(bookings.rows[0]).toMatchObject({ analyticsAnonymousId: "anon-123" });
+  });
+
+  it("marks a signed-in booking with the user id", async () => {
+    const { sessionId } = await held();
+    await call(await checkoutBody(sessionId, { analytics }), { authorization: "Bearer token-avery" });
+    expect(tracked[0]).toMatchObject({ identity: { userId: "u-avery" }, properties: { signed_in: true } });
+  });
+
+  it("still sends the event without an analytics block (Segment blocked in the browser)", async () => {
+    const { sessionId } = await held();
+    await call(await checkoutBody(sessionId));
+    expect(tracked[0]).toMatchObject({ identity: { userId: null, anonymousId: null }, fallbackAnonymousId: "booking:b1" });
+    expect(tracked[0].campaign).toBeUndefined();
+  });
+
+  it("sends nothing when the booking fails, and nothing again for a retry that answers from our table", async () => {
+    const sessionId = await start("atlanta");
+    acmeCheckoutError = new BookingError("SLOT_UNAVAILABLE", "That time just went.", "ACME_TAKEN");
+    await call(await checkoutBody(sessionId, { location: "atlanta", analytics }));
+    expect(tracked).toEqual([]);
+
+    const { sessionId: s2 } = await held();
+    const body = await checkoutBody(s2, { idempotencyKey: KEY_2, analytics });
+    await call(body);
+    await call(body);
+    expect(tracked).toHaveLength(1);
+  });
+
+  it("uses the identity stored by the first attempt when a held booking is retried", async () => {
+    const { sessionId } = await held();
+    failOperation = { CheckoutCart: "503" };
+    const body = await checkoutBody(sessionId, { analytics });
+    expect((await call(body)).status).toBe(503);
+    await call({ ...body, analytics: undefined }); // the retry lost its analytics block
+    expect(tracked[0]).toMatchObject({ identity: { anonymousId: "anon-123" } });
+  });
+
+  it("refuses an analytics block that doesn't look like ours", async () => {
+    const { sessionId } = await held();
+    const res = await call(await checkoutBody(sessionId, { analytics: { anonymousId: "x".repeat(500) } }));
+    expect(res).toMatchObject({ status: 400, body: { error: { code: "INVALID_REQUEST" } } });
   });
 });

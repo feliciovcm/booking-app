@@ -13,7 +13,7 @@ export function ConfirmedPage() {
   useForgetBookingSession(service, slug);
   // Checkout passes the email in router state; a refresh loses it, and the link still works.
   const email = (useLocation().state as { email?: string } | null)?.email;
-  const { session } = useSession();
+  const { session, loading: sessionLoading } = useSession();
 
   const treatment = useTreatments().data?.find((t) => t.slug === service);
   const location = useLocations().data?.find((l) => l.slug === slug);
@@ -35,7 +35,9 @@ export function ConfirmedPage() {
       {location && <p className="muted">{location.address}</p>}
       <p className="muted">A confirmation email is on its way.</p>
       <div className="actions">
-        {session ? (
+        {/* Until the session has loaded, show neither link: a signed-in visitor would otherwise
+            see "sign in" flash first (and could click it). */}
+        {sessionLoading ? null : session ? (
           <Link to="/my-bookings" className="button">
             See it in My bookings
           </Link>

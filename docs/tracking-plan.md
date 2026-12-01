@@ -9,15 +9,14 @@ Names follow Segment's spec: Object + past-tense Action ("Booking Completed").
 
 ## Rules
 
-1. **Consent first.** The browser loads analytics.js and sends events only after the visitor
-   accepts the "analytics" category in the cookie banner. Server events are operational and
-   always go out, carrying the choice in `context.consent.categoryPreferences`, so each
-   destination can filter on it.
+1. **No consent banner (a US demo; decided 2026-11-30).** The browser loads analytics.js on
+   startup. Ad blockers often block it: then that visitor's browser events are lost and
+   nothing else changes, because the events that matter (bookings) come from the server,
+   which blockers can't touch. In production, health data makes consent worth revisiting
+   (Washington's My Health My Data Act, Global Privacy Control): see INTERVIEW.md.
 2. **The treatment is health information.** A hair-loss treatment tied to a person can tell
    an ad platform about a medical condition. Decided 2026-11-30: events carry it (browser
    events too, so the funnel can be broken down by treatment from the first step), and:
-   - browser events only exist with consent (rule 1), and the banner's "Analytics"
-     description says it includes which treatments the visitor looks at
    - the `treatment` property reaches only the warehouse and tools covered by a BAA. Ad
      platforms and GA4 must not get it: drop it with a destination filter, or connect those
      tools to a separate source that never carries it. No device-mode destinations (which
@@ -29,8 +28,8 @@ Names follow Segment's spec: Object + past-tense Action ("Booking Completed").
    the auth user id or Segment's anonymous id. Step 8 (Klaviyo) has to decide on email.
 4. **One visitor.** Signed in: `userId` is the Supabase auth user id (`identify` on sign-in,
    `reset` on sign-out). Before that: Segment's `anonymousId`. The browser passes its
-   `anonymousId` and consent to checkout; bookings store them, so later server events (from
-   Boulevard webhooks) join the same visitor. A guest who declined has no `anonymousId`; the
+   `anonymousId` to checkout; bookings store it, so later server events (from Boulevard
+   webhooks) join the same visitor. When Segment was blocked there's no `anonymousId`; the
    server uses `booking:<booking id>`.
 5. **Server events count once.** Each has a deterministic `messageId`, so the same booking
    confirmed by checkout and by a webhook or reconciliation is one event.
@@ -43,10 +42,9 @@ Names follow Segment's spec: Object + past-tense Action ("Booking Completed").
 |---|---|---|
 | `userId` | auth user id when signed in | auth user id when the booking has one |
 | `anonymousId` | Segment's, set by analytics.js | the browser's, stored on the booking; else `booking:<id>` |
-| `context.consent.categoryPreferences` | `{ necessary: true, analytics: true }` (only sent with consent) | `{ necessary: true, analytics: <stored choice> }` |
 | `context.campaign` | from analytics.js | `{ source, medium, name, term, content }` from checkout |
 
-## Page events (browser, after consent)
+## Page events (browser)
 
 `page(name)` per route, with the scrubbed URL (rule 2).
 
@@ -91,10 +89,10 @@ Names follow Segment's spec: Object + past-tense Action ("Booking Completed").
 
 | Property or event | Warehouse | Product analytics (GA4) | Klaviyo | Ad platforms |
 |---|---|---|---|---|
-| Page and browser track events | yes | yes (without `treatment`) | no | only with consent, without `treatment` |
+| Page and browser track events | yes | yes (without `treatment`) | no | without `treatment` |
 | `treatment` (browser or server) | yes | **no** (GA4 has no BAA) | decide in step 8 | **never** |
 | `location`, `start`, `booking_id` | yes | yes | decide in step 8 | `location` only |
-| Server booking events | yes | yes (without `treatment`) | decide in step 8 | conversion only, no properties, only with consent |
+| Server booking events | yes | yes (without `treatment`) | decide in step 8 | conversion only, no properties |
 
 In Segment, enforce this per destination with destination filters or by not connecting a
 destination to the server source. Protocols (a paid tier) can block events that don't match

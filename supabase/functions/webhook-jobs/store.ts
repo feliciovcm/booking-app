@@ -6,7 +6,16 @@ import { UNKNOWN_APPOINTMENT } from "../boulevard-webhook/process.ts";
 import type { JobsStore } from "./handler.ts";
 
 type EventRecord = { provider: string; event_id: string; type: string; payload: unknown };
-type HeldRecord = { id: string; provider: string; provider_session_id: string | null; slot_start: string; locations: { slug: string }; treatments: { slug: string } };
+type HeldRecord = {
+  id: string;
+  provider: string;
+  provider_session_id: string | null;
+  slot_start: string;
+  user_id: string | null;
+  analytics_anonymous_id: string | null;
+  locations: { slug: string };
+  treatments: { slug: string };
+};
 
 export const createJobsStore = (admin: SupabaseClient): JobsStore => {
   /** How many rows match, without fetching them. */
@@ -39,7 +48,7 @@ export const createJobsStore = (admin: SupabaseClient): JobsStore => {
     async staleHeld(before, limit) {
       const { data, error } = await admin
         .from("bookings")
-        .select("id, provider, provider_session_id, slot_start, locations(slug), treatments(slug)")
+        .select("id, provider, provider_session_id, slot_start, user_id, analytics_anonymous_id, locations(slug), treatments(slug)")
         .eq("status", "held")
         .not("provider_session_id", "is", null)
         .lt("created_at", before)
@@ -53,6 +62,8 @@ export const createJobsStore = (admin: SupabaseClient): JobsStore => {
         location: r.locations.slug,
         treatment: r.treatments.slug,
         start: new Date(r.slot_start).toISOString(),
+        userId: r.user_id,
+        anonymousId: r.analytics_anonymous_id,
       }));
     },
     async confirmHeld(id, confirmationId) {

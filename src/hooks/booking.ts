@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { bookingApi, isBookingError, type Client } from "../api/booking";
+import { checkoutAnalytics } from "../lib/analytics";
 
 // Retry only what retrying can fix, at most twice.
 const retryTransient = (failures: number, error: Error) =>
@@ -139,9 +140,11 @@ export function useCheckout(session: Session, service: string, location: string)
   return useMutation({
     // Only the token from the vendor's tokenizer comes in here, never card data: mutation
     // variables live in the query cache.
-    mutationFn: ({ client, cardToken }: { client: Client; cardToken: string }) => {
+    mutationFn: async ({ client, cardToken }: { client: Client; cardToken: string }) => {
       const sessionId = session.data!;
-      return bookingApi.checkout({ sessionId, location, service, idempotencyKey: checkoutKey(sessionId), client, cardToken });
+      // Who to attribute Booking Completed to on the server, and the visitor's consent.
+      const analytics = await checkoutAnalytics();
+      return bookingApi.checkout({ sessionId, location, service, idempotencyKey: checkoutKey(sessionId), client, cardToken, ...(analytics ? { analytics } : {}) });
     },
     // Unlike other mutations, checkout is safe to retry: the same key can't book twice.
     retry: retryTransient,

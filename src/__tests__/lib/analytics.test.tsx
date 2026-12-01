@@ -1,10 +1,9 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { anonymousId } from "../../lib/analytics";
 import { fakeAuth } from "../helpers/fake-auth";
 import { installFakeBooking } from "../helpers/fake-booking";
-import { fakeConsent } from "../helpers/fake-consent";
 import { fakeSegment } from "../helpers/fake-segment";
 import { renderAt } from "../helpers/render";
 
@@ -30,7 +29,6 @@ vi.mock("../../lib/supabase", async () => ({
   },
 }));
 
-const allow = () => fakeConsent.choose(["necessary", "analytics"]);
 const tracks = () => fakeSegment.callsOf("track");
 
 beforeEach(() => {
@@ -43,18 +41,7 @@ afterEach(() => {
 });
 
 describe("browser analytics", () => {
-  it("loads nothing and sends nothing before consent, even while the visitor books", async () => {
-    renderAt("/book/services");
-    await userEvent.click(await screen.findByRole("button", { name: /PRP Hair Restoration/ }));
-    await screen.findByRole("button", { name: /NYC Noho/ });
-
-    expect(fakeSegment.state.loads).toEqual([]);
-    expect(fakeSegment.state.calls).toEqual([]);
-    expect(await anonymousId()).toBeNull();
-  });
-
-  it("after consent, loads Segment once with the browser key and names each page per the plan", async () => {
-    allow();
+  it("loads Segment once on startup with the browser key, and names each page per the plan", async () => {
     renderAt("/book/services");
     await waitFor(() => expect(fakeSegment.callsOf("page")).toEqual([["Choose Treatment"]]));
     expect(fakeSegment.state.loads).toEqual([{ writeKey: "wk_browser_test" }]);
@@ -64,25 +51,14 @@ describe("browser analytics", () => {
     expect(fakeSegment.state.loads).toHaveLength(1);
   });
 
-  it("starts when consent is given on the page, with the page the visitor is on", async () => {
-    renderAt("/book/call");
-    await screen.findByRole("button", { name: "Cookie preferences" });
-    expect(fakeSegment.state.loads).toEqual([]);
-
-    act(() => allow());
-    await waitFor(() => expect(fakeSegment.callsOf("page")).toEqual([["Free Consult"]]));
-  });
-
-  it("sends nothing without a browser write key, even with consent", async () => {
+  it("sends nothing without a browser write key", async () => {
     vi.stubEnv("VITE_SEGMENT_WRITE_KEY", "");
-    allow();
     renderAt("/book/services");
     await screen.findByRole("button", { name: /PRP Hair Restoration/ });
     expect(fakeSegment.state.loads).toEqual([]);
   });
 
-  it("sends the funnel events with the treatment, as the plan allows after consent", async () => {
-    allow();
+  it("sends the funnel events with the treatment", async () => {
     renderAt("/book/services");
     await userEvent.click(await screen.findByRole("button", { name: /PRP Hair Restoration/ }));
     await userEvent.click(await screen.findByRole("button", { name: /NYC Noho/ }));
@@ -98,14 +74,12 @@ describe("browser analytics", () => {
   it("sends Time Held once the hold succeeds", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-24T15:00:00Z"));
-    allow();
     renderAt("/book/slot?service=prp&location=noho&date=2026-11-25");
     await userEvent.click(await screen.findByRole("button", { name: "9:00 AM" }));
     await waitFor(() => expect(tracks()).toContainEqual(["Time Held", { treatment: "prp", location: "noho" }]));
   });
 
   it("sends Consult Requested when the free consult form goes through", async () => {
-    allow();
     renderAt("/book/call");
     await userEvent.type(await screen.findByLabelText(/^Full name/), "Avery Quinn");
     await userEvent.type(screen.getByLabelText(/^Phone/), "2125550123");
@@ -114,7 +88,6 @@ describe("browser analytics", () => {
   });
 
   it("identifies a signed-in user by id only (no email), sends Signed In, and resets on sign-out", async () => {
-    allow();
     renderAt("/sign-in");
     await userEvent.type(await screen.findByLabelText(/^Email/), "avery@example.com");
     await userEvent.click(screen.getByRole("button", { name: "Email me a code" }));
@@ -129,14 +102,21 @@ describe("browser analytics", () => {
   });
 
   it("gives checkout Segment's anonymousId once loaded", async () => {
-    allow();
     renderAt("/book/services");
     await waitFor(() => expect(fakeSegment.state.loads).toHaveLength(1));
     expect(await anonymousId()).toBe("anon-123");
   });
 
+  it("gives up on the anonymousId when Segment is blocked, so checkout never waits on it", async () => {
+    fakeSegment.state.blocked = true;
+    renderAt("/book/services");
+    await waitFor(() => expect(fakeSegment.state.loads).toHaveLength(1));
+    const started = Date.now();
+    expect(await anonymousId(50)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("strips the treatment from every URL Segment would send, on page and track events", async () => {
-    allow();
     renderAt("/book/services");
     await waitFor(() => expect(fakeSegment.state.middleware).toHaveLength(1));
 

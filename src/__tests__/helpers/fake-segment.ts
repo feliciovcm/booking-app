@@ -10,6 +10,8 @@ const state = {
   calls: [] as Call[],
   middleware: [] as MiddlewareFunction[],
   anonymousId: "anon-123",
+  /** Like an ad blocker: analytics.js never loads, so user() never settles. */
+  blocked: false,
 };
 
 const record = (method: string) => async (...args: unknown[]) => {
@@ -25,7 +27,7 @@ const instance = {
     state.middleware.push(fn);
     return instance;
   },
-  user: async () => ({ anonymousId: () => state.anonymousId }),
+  user: () => (state.blocked ? new Promise<never>(() => {}) : Promise.resolve({ anonymousId: () => state.anonymousId })),
   // Like the real AnalyticsBrowser, a thenable: a promise that returns it adopts it. Our lib
   // must not let that happen (it used to, and only the typecheck caught it).
   then(resolve: (value: [unknown, unknown]) => unknown) {
@@ -40,6 +42,7 @@ export const fakeSegment = {
     state.calls = [];
     state.middleware = [];
     state.anonymousId = "anon-123";
+    state.blocked = false;
   },
   /** Only the calls of one method, e.g. "track". */
   callsOf: (method: string) => state.calls.filter((c) => c.method === method).map((c) => c.args),

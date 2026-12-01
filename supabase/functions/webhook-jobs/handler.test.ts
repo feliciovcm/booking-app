@@ -3,6 +3,7 @@
 // silence check. pg_cron calls this every 5 minutes in production.
 import { describe, expect, it } from "vitest";
 import type { AutomationEvent } from "../_shared/automations.ts";
+import type { ServerTrack } from "../_shared/segment.ts";
 import type { InboundEvent } from "../boulevard-webhook/handler.ts";
 import { UNKNOWN_APPOINTMENT } from "../boulevard-webhook/process.ts";
 import { createHandler, MAX_ATTEMPTS, type Deps, type HeldBooking, type JobsStore } from "./handler.ts";
@@ -52,6 +53,8 @@ const heldBooking = (id: string, extra: Partial<BookingRow> = {}): BookingRow =>
   location: "noho",
   treatment: "prp",
   start: "2026-11-25T15:00:00.000Z",
+  userId: null,
+  anonymousId: null,
   status: "held",
   createdAt: minutesAgo(60),
   providerBookingId: null,
@@ -65,6 +68,7 @@ function setup({ events = [] as EventRow[], bookings = [] as BookingRow[], overr
   const line = (l: string) => logs.push(JSON.parse(l));
   const statusCalls: string[] = [];
   const forwarded: AutomationEvent[] = [];
+  const tracked: ServerTrack[] = [];
   const handler = createHandler({
     cronSecret: SECRET,
     store: memoryStore(events, bookings),
@@ -90,6 +94,7 @@ function setup({ events = [] as EventRow[], bookings = [] as BookingRow[], overr
     },
     defer: (work) => deferred.push(work),
     forward: (e) => void forwarded.push(e),
+    track: (t) => void tracked.push(t),
     now: () => NOW,
     sink: { log: line, warn: line, error: line },
     ...overrides,
@@ -99,7 +104,7 @@ function setup({ events = [] as EventRow[], bookings = [] as BookingRow[], overr
     await Promise.all(deferred);
     return res;
   };
-  return { run, events, bookings, processed, logs, statusCalls, forwarded };
+  return { run, events, bookings, processed, logs, statusCalls, forwarded, tracked };
 }
 
 describe("webhook-jobs", () => {
@@ -157,6 +162,23 @@ describe("webhook-jobs", () => {
       // Only the confirmation is news; an abandoned hold was never a booking. (The silence
       // check also fires here, fairly: a booking confirmed with no webhook is what it watches.)
       expect(forwarded.filter((e) => e.type.startsWith("booking."))).toEqual([{ type: "booking.confirmed", bookingId: "booked", location: "noho", treatment: "prp", start: "2026-11-25T15:00:00.000Z" }]);
+    });
+
+    it("sends Booking Completed for a booking it confirms, with the booking's identity", async () => {
+      const { run, tracked } = setup({
+        bookings: [heldBooking("booked", { userId: "u-avery", anonymousId: "anon-123" }), heldBooking("abandoned")],
+        booked: { "cart-booked": "urn:blvd:Appointment:a1" },
+      });
+      await run();
+      expect(tracked).toEqual([
+        {
+          event: "Booking Completed",
+          properties: { booking_id: "booked", treatment: "prp", location: "noho", start: "2026-11-25T15:00:00.000Z", provider: "boulevard", source: "reconciliation", signed_in: true },
+          identity: { userId: "u-avery", anonymousId: "anon-123" },
+          fallbackAnonymousId: "booking:booked",
+          messageId: "booking-completed:booked",
+        },
+      ]);
     });
 
     it("keeps going when the vendor fails for one booking, leaving it held for the next run", async () => {

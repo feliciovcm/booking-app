@@ -5,6 +5,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { createAutomations } from "../_shared/automations.ts";
 import { createBoulevard } from "../_shared/boulevard.ts";
+import { createSegment } from "../_shared/segment.ts";
 import { likeLiteral } from "../_shared/sql.ts";
 import { createHandler, type AuthUser, type BookingRow, type BookingsRepo, type Mapping } from "./handler.ts";
 
@@ -21,6 +22,8 @@ const secretKey = (JSON.parse(env("SUPABASE_SECRET_KEYS")) as Record<string, str
 // bookings table (write). Every value written is validated by the handler first.
 const admin = createClient(env("SUPABASE_URL"), secretKey, { auth: { persistSession: false } });
 
+// Optional: Segment's server source (docs/tracking-plan.md). Unset: no server events.
+const segment = createSegment({ writeKey: Deno.env.get("SEGMENT_WRITE_KEY") });
 // Optional: where booking changes and alerts go (n8n, step 5b). Unset: nothing is sent.
 const automations = createAutomations({ url: Deno.env.get("AUTOMATIONS_WEBHOOK_URL"), secret: Deno.env.get("AUTOMATIONS_SECRET") });
 
@@ -63,7 +66,7 @@ async function resolve(locationSlug: string, serviceSlug: string): Promise<Mappi
 
 // The bookings table in the handler's names. Postgres returns timestamptz as
 // "2026-11-25 14:00:00+00" style text; normalize it so a retry answers byte for byte the same.
-const BOOKING_COLUMNS = "id, idempotency_key, status, email, treatment_id, location_id, slot_start, provider, provider_booking_id, provider_session_id, user_id";
+const BOOKING_COLUMNS = "id, idempotency_key, status, email, treatment_id, location_id, slot_start, provider, provider_booking_id, provider_session_id, user_id, analytics_anonymous_id";
 type BookingRecord = {
   id: string;
   idempotency_key: string;
@@ -76,6 +79,7 @@ type BookingRecord = {
   provider_booking_id: string | null;
   provider_session_id: string | null;
   user_id: string | null;
+  analytics_anonymous_id: string | null;
 };
 const toRow = (r: BookingRecord): BookingRow => ({
   id: r.id,
@@ -89,6 +93,7 @@ const toRow = (r: BookingRecord): BookingRow => ({
   providerBookingId: r.provider_booking_id,
   providerSessionId: r.provider_session_id,
   userId: r.user_id,
+  analyticsAnonymousId: r.analytics_anonymous_id,
 });
 
 const bookings: BookingsRepo = {
@@ -110,6 +115,7 @@ const bookings: BookingsRepo = {
         provider: row.provider,
         provider_session_id: row.providerSessionId,
         user_id: row.userId,
+        analytics_anonymous_id: row.analyticsAnonymousId,
         status: "held",
       },
       { onConflict: "idempotency_key", ignoreDuplicates: true },
@@ -157,6 +163,7 @@ export default {
     bookings,
     // In the background: checkout never waits on n8n.
     forward: (event, log) => EdgeRuntime.waitUntil(automations.send(event, log)),
+    track: (input, log) => EdgeRuntime.waitUntil(segment.track(input, log)),
     users: { fromToken },
     // Keys match `provider` in the mapping tables.
     providers: {

@@ -41,6 +41,7 @@ export type Database = {
     Tables: {
       bookings: {
         Row: {
+          analytics_anonymous_id: string | null
           created_at: string
           email: string
           id: string
@@ -56,7 +57,9 @@ export type Database = {
           user_id: string | null
           vendor_updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
+          analytics_anonymous_id?: string | null
           created_at?: string
           email: string
           id?: string
@@ -73,6 +76,7 @@ export type Database = {
           vendor_updated_at?: string | null
         }
         Update: {
+          analytics_anonymous_id?: string | null
           created_at?: string
           email?: string
           id?: string
@@ -114,6 +118,7 @@ export type Database = {
           message: string | null
           phone: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email?: string | null
@@ -138,6 +143,7 @@ export type Database = {
           provider: string
           provider_location_id: string
         }
+        ComputedFields: never
         Insert: {
           location_id: string
           provider: string
@@ -168,6 +174,7 @@ export type Database = {
           sort_order: number
           timezone: string
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           address: string
@@ -194,6 +201,7 @@ export type Database = {
           provider_service_id: string
           treatment_id: string
         }
+        ComputedFields: never
         Insert: {
           provider: string
           provider_service_id: string
@@ -225,6 +233,7 @@ export type Database = {
           slug: string
           sort_order: number
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           description?: string
@@ -252,17 +261,18 @@ export type Database = {
           attempts: number
           event_id: string
           last_error: string | null
-          payload: Json
+          payload: NonNullable<Json>
           processed_at: string | null
           provider: string
           received_at: string
           type: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           event_id: string
           last_error?: string | null
-          payload: Json
+          payload: NonNullable<Json>
           processed_at?: string | null
           provider: string
           received_at?: string
@@ -272,7 +282,7 @@ export type Database = {
           attempts?: number
           event_id?: string
           last_error?: string | null
-          payload?: Json
+          payload?: NonNullable<Json>
           processed_at?: string | null
           provider?: string
           received_at?: string

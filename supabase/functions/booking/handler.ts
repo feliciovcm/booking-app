@@ -23,6 +23,8 @@
 
 import { z } from "zod";
 import type { AutomationEvent } from "../_shared/automations.ts";
+import type { ServerTrack } from "../_shared/segment.ts";
+import { messageIdFor } from "../_shared/tracking-plan.ts";
 import { BookingError, type BookingErrorCode, type BookingProvider } from "../_shared/booking-provider.ts";
 import { createLogger, requestIdFrom, type Log, type Sink } from "../_shared/log.ts";
 
@@ -44,6 +46,8 @@ export type BookingRow = {
   providerSessionId: string | null;
   /** The signed-in user it belongs to (auth.users.id); null = guest. */
   userId: string | null;
+  /** The browser's Segment anonymousId, so events sent later (webhooks) join the same visitor. */
+  analyticsAnonymousId: string | null;
 };
 
 /** Who an access token belongs to, as Supabase Auth says. */
@@ -72,6 +76,8 @@ export type Deps = {
   bookings: BookingsRepo;
   /** Tells automations (n8n) about a booking change. Must not block or throw: index.ts sends in the background. */
   forward?: (event: AutomationEvent, log: Log) => void;
+  /** Sends a server event to Segment. Must not block or throw: index.ts sends in the background. */
+  track?: (input: ServerTrack, log: Log) => void;
   /** Supabase Auth: the user behind an access token, or null if it isn't valid (expired, forged). */
   users: { fromToken(token: string): Promise<AuthUser | null> };
   sink?: Sink;
@@ -107,6 +113,13 @@ const Body = z.discriminatedUnion("action", [
     idempotencyKey: z.uuid(),
     client,
     cardToken: z.string().min(1).max(200),
+    // From the browser's analytics (docs/tracking-plan.md). Optional: Segment may be blocked.
+    analytics: z
+      .object({
+        anonymousId: z.string().min(1).max(100).optional(),
+        campaign: z.object(Object.fromEntries(["source", "medium", "name", "term", "content"].map((k) => [k, z.string().max(200).optional()]))).optional(),
+      })
+      .optional(),
   }),
 ]);
 
@@ -268,6 +281,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
               provider: mapping.provider,
               providerSessionId: s.id,
               userId: user?.id ?? null,
+              analyticsAnonymousId: body.analytics?.anonymousId ?? null,
             });
             fields.bookingId = row.id;
           }
@@ -277,6 +291,26 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
             const { confirmationId } = await s.provider.checkout(s.id, body.client, body.cardToken);
             await deps.bookings.confirm(row.id, confirmationId);
             deps.forward?.({ type: "booking.confirmed", bookingId: row.id, location: body.location, treatment: body.service, start: row.slotStart }, log);
+            // Identity comes from the row: a retry may have lost the analytics block.
+            deps.track?.(
+              {
+                event: "Booking Completed",
+                properties: {
+                  booking_id: row.id,
+                  treatment: body.service,
+                  location: body.location,
+                  start: row.slotStart,
+                  provider: mapping.provider,
+                  source: "checkout",
+                  signed_in: Boolean(user),
+                },
+                identity: { userId: user?.id ?? row.userId, anonymousId: row.analyticsAnonymousId },
+                fallbackAnonymousId: `booking:${row.id}`,
+                messageId: messageIdFor("Booking Completed", row.id),
+                ...(body.analytics?.campaign ? { campaign: body.analytics.campaign } : {}),
+              },
+              log,
+            );
             return reply(200, { bookingId: row.id, start: row.slotStart });
           } catch (error) {
             // A definite "no": this attempt is over. Anything else (vendor down, a timeout) may

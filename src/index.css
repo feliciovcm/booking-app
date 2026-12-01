@@ -39,42 +39,6 @@ button, input, textarea { font: inherit; }
 .progress { height: 3px; background: var(--border); margin: 0 16px; }
 .progress div { height: 100%; background: var(--accent); transition: width 0.3s; }
 .content { padding: 8px 16px 48px; }
-.footer { padding: 0 16px 32px; text-align: center; }
-
-/* The cookie banner (vanilla-cookieconsent), themed with our tokens. `:root #cc-main` outranks
-   the library's own `#cc-main` rules whatever order the stylesheets load in. */
-:root #cc-main {
-  --cc-font-family: inherit;
-  --cc-bg: var(--surface);
-  --cc-primary-color: var(--text);
-  --cc-secondary-color: var(--muted);
-  --cc-btn-primary-bg: var(--accent);
-  --cc-btn-primary-color: var(--accent-text);
-  --cc-btn-primary-border-color: var(--accent);
-  --cc-btn-primary-hover-bg: #243a2d;
-  --cc-btn-primary-hover-color: var(--accent-text);
-  --cc-btn-primary-hover-border-color: #243a2d;
-  --cc-btn-secondary-bg: transparent;
-  --cc-btn-secondary-color: var(--accent);
-  --cc-btn-secondary-border-color: var(--accent);
-  --cc-btn-secondary-hover-bg: var(--highlight);
-  --cc-btn-secondary-hover-color: var(--accent);
-  --cc-btn-secondary-hover-border-color: var(--accent);
-  --cc-btn-border-radius: 999px;
-  --cc-modal-border-radius: var(--radius);
-  --cc-separator-border-color: var(--border);
-  --cc-link-color: var(--accent);
-  --cc-toggle-on-bg: var(--accent);
-  --cc-toggle-off-bg: var(--muted);
-  --cc-toggle-readonly-bg: var(--border);
-  --cc-cookie-category-block-bg: var(--bg);
-  --cc-cookie-category-block-border: var(--border);
-  --cc-cookie-category-block-hover-bg: var(--highlight);
-  --cc-cookie-category-block-hover-border: var(--border);
-  --cc-footer-bg: var(--bg);
-  --cc-footer-border-color: var(--border);
-}
-
 .muted { color: var(--muted); margin: 0.25rem 0; }
 .small { font-size: 0.85rem; }
 .eyebrow { text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.06em; color: var(--accent); margin: 0; }

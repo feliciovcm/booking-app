@@ -98,10 +98,26 @@ export const createAppointmentBookings = (admin: SupabaseClient): AppointmentBoo
     if (error) throw error;
   },
   async describe(id) {
-    const { data, error } = await admin.from("bookings").select("slot_start, locations(slug), treatments(slug)").eq("id", id).maybeSingle();
+    const { data, error } = await admin
+      .from("bookings")
+      .select("slot_start, user_id, analytics_anonymous_id, locations(slug), treatments(slug)")
+      .eq("id", id)
+      .maybeSingle();
     if (error) throw error;
     if (!data) return null;
-    const row = data as unknown as { slot_start: string; locations: { slug: string }; treatments: { slug: string } };
-    return { location: row.locations.slug, treatment: row.treatments.slug, start: new Date(row.slot_start).toISOString() };
+    const row = data as unknown as {
+      slot_start: string;
+      user_id: string | null;
+      analytics_anonymous_id: string | null;
+      locations: { slug: string };
+      treatments: { slug: string };
+    };
+    return {
+      location: row.locations.slug,
+      treatment: row.treatments.slug,
+      start: new Date(row.slot_start).toISOString(),
+      userId: row.user_id,
+      anonymousId: row.analytics_anonymous_id,
+    };
   },
 });

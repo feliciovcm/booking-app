@@ -2,11 +2,20 @@
 // What an appointment change does to our bookings table, vendor-neutral and in memory.
 import { describe, expect, it } from "vitest";
 import type { AutomationEvent } from "../_shared/automations.ts";
+import type { ServerTrack } from "../_shared/segment.ts";
 import type { AppointmentChange } from "../_shared/booking-provider.ts";
 import { createLogger } from "../_shared/log.ts";
 import { applyAppointmentChange, type AppointmentBookings, type BookingRef } from "./process.ts";
 
-type Row = BookingRef & { provider: string; vendorLocationId: string; slotStart: string; email: string; providerBookingId: string | null };
+type Row = BookingRef & {
+  provider: string;
+  vendorLocationId: string;
+  slotStart: string;
+  email: string;
+  providerBookingId: string | null;
+  userId?: string | null;
+  anonymousId?: string | null;
+};
 
 function memoryBookings(rows: Row[]) {
   const byId = (id: string) => rows.find((r) => r.id === id)!;
@@ -19,7 +28,7 @@ function memoryBookings(rows: Row[]) {
     confirm: async (id, vendorId, occurredAt) => void Object.assign(byId(id), { status: "confirmed", providerBookingId: vendorId, vendorUpdatedAt: occurredAt }),
     reschedule: async (id, start, occurredAt) => void Object.assign(byId(id), { slotStart: start, vendorUpdatedAt: occurredAt }),
     cancel: async (id, occurredAt) => void Object.assign(byId(id), { status: "cancelled", vendorUpdatedAt: occurredAt }),
-    describe: async (id) => ({ location: "noho", treatment: "prp", start: byId(id).slotStart }),
+    describe: async (id) => ({ location: "noho", treatment: "prp", start: byId(id).slotStart, userId: byId(id).userId ?? null, anonymousId: byId(id).anonymousId ?? null }),
   };
   return repo;
 }
@@ -47,8 +56,11 @@ const change = (kind: AppointmentChange["kind"], extra: Partial<AppointmentChang
 });
 
 const log = createLogger("test", "r1", { log() {}, warn() {}, error() {} });
-const apply = (rows: Row[], c: AppointmentChange | null, forwarded?: AutomationEvent[]) =>
-  applyAppointmentChange(memoryBookings(rows), "boulevard", c, log, forwarded && ((e) => void forwarded.push(e)));
+const apply = (rows: Row[], c: AppointmentChange | null, forwarded?: AutomationEvent[], tracked?: ServerTrack[]) =>
+  applyAppointmentChange(memoryBookings(rows), "boulevard", c, log, {
+    forward: forwarded && ((e) => void forwarded.push(e)),
+    track: tracked && ((t) => void tracked.push(t)),
+  });
 
 describe("applyAppointmentChange", () => {
   describe("created", () => {
@@ -150,9 +162,61 @@ describe("applyAppointmentChange", () => {
 
     it("still succeeds when forwarding fails", async () => {
       const rows = [confirmed()];
-      const outcome = applyAppointmentChange(memoryBookings(rows), "boulevard", change("cancelled"), log, () => Promise.reject(new Error("n8n down")));
+      const outcome = applyAppointmentChange(memoryBookings(rows), "boulevard", change("cancelled"), log, {
+        forward: () => Promise.reject(new Error("n8n down")),
+        track: () => Promise.reject(new Error("segment down")),
+      });
       await expect(outcome).resolves.toBe("cancelled");
       expect(rows[0].status).toBe("cancelled");
+    });
+  });
+
+  describe("sending to Segment", () => {
+    const linked = (row: Row): Row => ({ ...row, userId: "u-avery", anonymousId: "anon-123" });
+
+    it("sends the tracking plan's event for each change it made, with the booking's identity", async () => {
+      const tracked: ServerTrack[] = [];
+      await apply([linked(held())], change("created"), undefined, tracked);
+      await apply([linked(confirmed())], change("rescheduled", { start: "2026-11-26T15:00:00.000Z", occurredAt: "2026-11-24T12:05:00.000Z" }), undefined, tracked);
+      await apply([{ ...confirmed(), userId: null, anonymousId: null }], change("cancelled"), undefined, tracked);
+
+      expect(tracked).toEqual([
+        {
+          event: "Booking Completed",
+          properties: { booking_id: "b1", treatment: "prp", location: "noho", start: "2026-11-25T15:00:00.000Z", provider: "boulevard", source: "webhook", signed_in: true },
+          identity: { userId: "u-avery", anonymousId: "anon-123" },
+          fallbackAnonymousId: "booking:b1",
+          messageId: "booking-completed:b1", // the same as checkout's: Segment counts it once
+        },
+        {
+          event: "Booking Rescheduled",
+          properties: { booking_id: "b1", treatment: "prp", location: "noho", start: "2026-11-26T15:00:00.000Z" },
+          identity: { userId: "u-avery", anonymousId: "anon-123" },
+          fallbackAnonymousId: "booking:b1",
+          messageId: "booking-rescheduled:b1:2026-11-24T12:05:00.000Z", // each move is its own event
+        },
+        {
+          event: "Booking Cancelled",
+          properties: { booking_id: "b1", treatment: "prp", location: "noho", start: "2026-11-25T15:00:00.000Z" },
+          identity: { userId: null, anonymousId: null },
+          fallbackAnonymousId: "booking:b1",
+          messageId: "booking-cancelled:b1",
+        },
+      ]);
+    });
+
+    it("sends nothing when nothing changed", async () => {
+      const tracked: ServerTrack[] = [];
+      await apply([confirmed()], change("created"), undefined, tracked); // checkout already sent it
+      await apply([], change("created", { vendorAppointmentId: "appt-phone" }), undefined, tracked);
+      await apply([{ ...confirmed(), vendorUpdatedAt: "2026-11-24T13:00:00.000Z" }], change("rescheduled"), undefined, tracked);
+      expect(tracked).toEqual([]);
+    });
+
+    it("never gives n8n the identity: automations get only their own fields", async () => {
+      const forwarded: AutomationEvent[] = [];
+      await apply([linked(confirmed())], change("cancelled"), forwarded);
+      expect(forwarded).toEqual([{ type: "booking.cancelled", bookingId: "b1", location: "noho", treatment: "prp", start: "2026-11-25T15:00:00.000Z" }]);
     });
   });
 

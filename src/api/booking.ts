@@ -1,4 +1,5 @@
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "../lib/supabase";
+import type { CheckoutAnalytics } from "../lib/analytics";
 import { authApi } from "./auth";
 
 // Client for our `booking` edge function. The browser never talks to the booking vendor
@@ -63,7 +64,15 @@ export const bookingApi = {
   times: (sessionId: string, date: string) => request<{ times: Slot[] }>({ action: "times", sessionId, date }),
   hold: (sessionId: string, slotId: string) => request<Hold>({ action: "hold", sessionId, slotId }),
   summary: (sessionId: string) => request<{ hold: Hold | null }>({ action: "summary", sessionId }),
-  checkout: (input: { sessionId: string; location: string; service: string; idempotencyKey: string; client: Client; cardToken: string }) =>
+  checkout: (input: {
+    sessionId: string;
+    location: string;
+    service: string;
+    idempotencyKey: string;
+    client: Client;
+    cardToken: string;
+    analytics?: CheckoutAnalytics;
+  }) =>
     request<Booking>({ action: "checkout", ...input }),
   /** Signed in only: links earlier guest bookings made with the user's verified email. */
   claim: () => request<{ claimed: number }>({ action: "claim" }),

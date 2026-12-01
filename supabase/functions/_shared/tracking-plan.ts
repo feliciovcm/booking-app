@@ -24,14 +24,12 @@ export type ServerEvents = {
 
 export type ServerEventName = keyof ServerEvents;
 
-/** Who an event is about, and what they agreed to. No email or name, by the plan's rule 3. */
+/** Who an event is about. No email or name, by the plan's rule 3. */
 export type AnalyticsIdentity = {
   /** Supabase auth user id, when the booking has one. */
   userId: string | null;
-  /** Segment's browser anonymousId, stored on the booking; null for a guest who declined. */
+  /** Segment's browser anonymousId, stored on the booking; null when Segment was blocked or off. */
   anonymousId: string | null;
-  /** The visitor's "analytics" choice in the cookie banner; null if we never heard it. */
-  analyticsConsent: boolean | null;
 };
 
 /** utm_* from the landing URL, passed on by checkout. */

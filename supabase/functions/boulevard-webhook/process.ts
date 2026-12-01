@@ -11,6 +11,8 @@
 // outside our funnel.
 
 import type { AutomationEvent } from "../_shared/automations.ts";
+import type { ServerTrack } from "../_shared/segment.ts";
+import { messageIdFor } from "../_shared/tracking-plan.ts";
 import type { AppointmentChange } from "../_shared/booking-provider.ts";
 import type { Log } from "../_shared/log.ts";
 
@@ -25,12 +27,16 @@ export type AppointmentBookings = {
   confirm(id: string, vendorAppointmentId: string, occurredAt: string): Promise<void>;
   reschedule(id: string, start: string, occurredAt: string): Promise<void>;
   cancel(id: string, vendorUpdatedAt: string): Promise<void>;
-  /** What automations are told about a booking: our slugs and its current start. */
-  describe(id: string): Promise<{ location: string; treatment: string; start: string } | null>;
+  /** A booking as events describe it: our slugs, its current start, and who it belongs to. */
+  describe(id: string): Promise<{ location: string; treatment: string; start: string; userId: string | null; anonymousId: string | null } | null>;
 };
 
 /** Sends a booking change to automations (n8n). Never throws (see _shared/automations.ts). */
 export type Forward = (event: AutomationEvent, log: Log) => void | Promise<void>;
+/** Sends a server event to Segment. Never throws (see _shared/segment.ts). */
+export type Track = (input: ServerTrack, log: Log) => void | Promise<void>;
+/** Where a booking change goes once it's made. Each is optional. */
+export type Sinks = { forward?: Forward; track?: Track };
 
 const FORWARDED = { confirmed: "booking.confirmed", rescheduled: "booking.rescheduled", cancelled: "booking.cancelled" } as const;
 
@@ -47,23 +53,51 @@ export async function applyAppointmentChange(
   provider: string,
   change: AppointmentChange | null,
   log: Log,
-  forward?: Forward,
+  sinks: Sinks = {},
 ): Promise<Outcome> {
   const { outcome, bookingId } = await decide(bookings, provider, change);
   log.info("appointment change applied", { provider, kind: change?.kind, outcome });
 
-  // Only changes we actually made to a booking. A failed forward never fails processing:
+  // Only changes we actually made to a booking. A failed send never fails processing:
   // re-running it would change nothing, so the change itself is what we protect.
   const type = bookingId && outcome in FORWARDED ? FORWARDED[outcome as keyof typeof FORWARDED] : null;
-  if (forward && type && bookingId) {
-    try {
-      const details = await bookings.describe(bookingId);
-      if (details) await forward({ type, bookingId, ...details }, log);
-    } catch (error) {
-      log.warn("automation not delivered", { type, errorName: error instanceof Error ? error.name : typeof error });
-    }
+  if (!type || !bookingId || !change || !(sinks.forward || sinks.track)) return outcome;
+  try {
+    const details = await bookings.describe(bookingId);
+    if (!details) return outcome;
+    const { location, treatment, start, userId, anonymousId } = details;
+    // n8n gets its own fields only: never who the booking belongs to.
+    await sinks.forward?.({ type, bookingId, location, treatment, start }, log);
+    await sinks.track?.(toSegment(type, change.occurredAt, { bookingId, location, treatment, start, provider, userId, anonymousId }), log);
+  } catch (error) {
+    log.warn("booking event not delivered", { type, errorName: error instanceof Error ? error.name : typeof error });
   }
   return outcome;
+}
+
+/** The tracking plan's server event for a booking change made by a webhook. */
+function toSegment(
+  type: (typeof FORWARDED)[keyof typeof FORWARDED],
+  occurredAt: string,
+  b: { bookingId: string; location: string; treatment: string; start: string; provider: string; userId: string | null; anonymousId: string | null },
+): ServerTrack {
+  const base = { booking_id: b.bookingId, treatment: b.treatment, location: b.location, start: b.start };
+  const who = { identity: { userId: b.userId, anonymousId: b.anonymousId }, fallbackAnonymousId: `booking:${b.bookingId}` };
+  switch (type) {
+    case "booking.confirmed":
+      // Same messageId as checkout's Booking Completed: if both fire, Segment counts one.
+      return {
+        event: "Booking Completed",
+        properties: { ...base, provider: b.provider, source: "webhook", signed_in: b.userId !== null },
+        ...who,
+        messageId: messageIdFor("Booking Completed", b.bookingId),
+      };
+    case "booking.rescheduled":
+      // A booking can move more than once: the vendor's change time tells the moves apart.
+      return { event: "Booking Rescheduled", properties: base, ...who, messageId: messageIdFor("Booking Rescheduled", b.bookingId, occurredAt) };
+    case "booking.cancelled":
+      return { event: "Booking Cancelled", properties: base, ...who, messageId: messageIdFor("Booking Cancelled", b.bookingId) };
+  }
 }
 
 type Decision = { outcome: Outcome; bookingId?: string };

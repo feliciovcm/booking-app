@@ -1,12 +1,14 @@
 import { useEffect } from "react";
+import { useLocation } from "react-router";
 import { useAnalytics } from "./hooks/analytics";
-import { startConsent } from "./lib/consent";
 import { AppRoutes } from "./routes";
+import { captureCampaign } from "./utils/campaign";
 
 export default function App() {
-  // The cookie banner on the first visit; the saved choice after that.
-  useEffect(() => startConsent(), []);
-  // Segment, once analytics is allowed (docs/tracking-plan.md).
+  // The landing campaign (utm_*), first touch per tab, sent with checkout.
+  const { search } = useLocation();
+  useEffect(() => captureCampaign(search), [search]);
+  // Segment in the browser (docs/tracking-plan.md).
   useAnalytics();
   return <AppRoutes />;
 }

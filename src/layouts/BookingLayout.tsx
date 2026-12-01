@@ -1,6 +1,5 @@
 import { Link, Outlet, useLocation } from "react-router";
 import { AuthNav } from "../components/AuthNav";
-import { SiteFooter } from "../components/SiteFooter";
 import { useFunnel } from "../hooks/funnel";
 import { FUNNEL_STEPS, stepIndex, stepUrl, type FunnelStep } from "../routes/funnel";
 
@@ -41,7 +40,6 @@ export function BookingLayout() {
       <main className="content">
         <Outlet />
       </main>
-      <SiteFooter />
     </div>
   );
 }

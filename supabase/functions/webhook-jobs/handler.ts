@@ -15,6 +15,8 @@
 
 import type { AutomationEvent } from "../_shared/automations.ts";
 import type { BookingProvider } from "../_shared/booking-provider.ts";
+import type { ServerTrack } from "../_shared/segment.ts";
+import { messageIdFor } from "../_shared/tracking-plan.ts";
 import { constantTimeEqual } from "../_shared/boulevard-signature.ts";
 import { createLogger, requestIdFrom, type Log, type Sink } from "../_shared/log.ts";
 import { processEvent, type Deps as ReceiverDeps, type InboundEvent, type WebhookEventsRepo } from "../boulevard-webhook/handler.ts";
@@ -30,8 +32,17 @@ const SILENCE_WINDOW_MS = 60 * 60_000;
 const SILENCE_GRACE_MS = 10 * 60_000;
 const BATCH = 50;
 
-/** A held booking, with what automations are told if it turns out confirmed (slugs, UTC start). */
-export type HeldBooking = { id: string; provider: string; providerSessionId: string | null; location: string; treatment: string; start: string };
+/** A held booking, with what events say if it turns out confirmed (slugs, UTC start, who it belongs to). */
+export type HeldBooking = {
+  id: string;
+  provider: string;
+  providerSessionId: string | null;
+  location: string;
+  treatment: string;
+  start: string;
+  userId: string | null;
+  anonymousId: string | null;
+};
 
 /** The queries these jobs need, behind an interface so tests use memory and index.ts uses Postgres. */
 export type JobsStore = {
@@ -58,6 +69,8 @@ export type Deps = {
   defer: (work: Promise<unknown>) => void;
   /** Sends alerts to automations (n8n). Never throws (see _shared/automations.ts). */
   forward?: (event: AutomationEvent, log: Log) => void | Promise<void>;
+  /** Sends server events to Segment. Never throws (see _shared/segment.ts). */
+  track?: (input: ServerTrack, log: Log) => void | Promise<void>;
   now?: () => number;
   sink?: Sink;
 };
@@ -116,6 +129,17 @@ async function runJobs(deps: Deps, log: Log): Promise<void> {
           summary.confirmed++;
           const { id: bookingId, location, treatment, start } = booking;
           await deps.forward?.({ type: "booking.confirmed", bookingId, location, treatment, start }, log);
+          // Same messageId as checkout's: if the lost checkout did send it, Segment counts one.
+          await deps.track?.(
+            {
+              event: "Booking Completed",
+              properties: { booking_id: bookingId, treatment, location, start, provider: booking.provider, source: "reconciliation", signed_in: booking.userId !== null },
+              identity: { userId: booking.userId, anonymousId: booking.anonymousId },
+              fallbackAnonymousId: `booking:${bookingId}`,
+              messageId: messageIdFor("Booking Completed", bookingId),
+            },
+            log,
+          );
         } else {
           await deps.store.expireHeld(booking.id);
           summary.expired++;
