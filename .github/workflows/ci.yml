@@ -1,0 +1,46 @@
+# Every push and pull request: the app and function checks, then the database tests on a
+# throwaway local Postgres. No secrets: nothing here talks to the hosted project.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  database:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Applies every migration to a fresh Postgres, so a broken migration fails here.
+      - run: npx supabase db start
+      # The hosted project gets these at deploy time (see the cron migration); a test checks them.
+      - name: Placeholder Vault secrets
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -c \
+            "select vault.create_secret('http://127.0.0.1:54321', 'project_url'); select vault.create_secret('ci-placeholder', 'webhook_jobs_secret');"
+      # pgTAP: grants, RLS and the webhook functions (supabase/tests).
+      - run: npx supabase test db

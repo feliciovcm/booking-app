@@ -1,54 +1,81 @@
-# React + TypeScript + Vite
+# Great Many booking demo
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A small copy of a clinic booking funnel: choose a treatment, a clinic and a time, then book
+with a card on file. It runs on Supabase with a mock of Boulevard's Client API, and sends
+booking events to Segment, Klaviyo and n8n.
 
-Currently, two official plugins are available:
+## What's in it
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default tseslint.config({
-  extends: [
-    // Remove ...tseslint.configs.recommended and replace with this
-    ...tseslint.configs.recommendedTypeChecked,
-    // Alternatively, use this for stricter rules
-    ...tseslint.configs.strictTypeChecked,
-    // Optionally, add this for stylistic rules
-    ...tseslint.configs.stylisticTypeChecked,
-  ],
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+```
+React app (Vite) ──publishable key, RLS──► Supabase Postgres (treatments, locations, own bookings)
+    │
+    └──► Edge functions (hold the secrets)
+           ├─ booking ──────────► mock-boulevard (OAuth2 + GraphQL, like Boulevard's Client API)
+           ├─ boulevard-webhook ◄─ Boulevard webhooks (HMAC check, idempotent, settles bookings)
+           └─ webhook-jobs ◄────── pg_cron every 5 min (retries, reconciliation, silence alert)
+Server booking events ──► Segment ──► Klaviyo (confirmation email), warehouse
+Booking changes and alerts ──► n8n (self-hosted, ops flows)
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+- **Funnel:** `src/` (React 19, React Router, TanStack Query). Funnel state lives in the URL.
+- **Booking:** `supabase/functions/booking`. Cart, dates, times, reserve, checkout, sign-in linking. Clients never write bookings directly.
+- **Webhooks:** `supabase/functions/boulevard-webhook` acks fast and processes in the background; `webhook-jobs` retries up to 10 times, then reports dead letters.
+- **Database:** `supabase/migrations` (grants first, then RLS per operation), tests in `supabase/tests` (pgTAP).
+- **Tracking:** `docs/tracking-plan.md` is the source of truth for every Segment event.
+- **Automations:** `automations/n8n` holds the exported workflow.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Run it
 
-export default tseslint.config({
-  plugins: {
-    // Add the react-x and react-dom plugins
-    'react-x': reactX,
-    'react-dom': reactDom,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended typescript rules
-    ...reactX.configs['recommended-typescript'].rules,
-    ...reactDom.configs.recommended.rules,
-  },
-})
+```bash
+npm install
+cp .env.example .env.local   # fill in the project URL and publishable key
+npm run dev
 ```
+
+Function secrets for local serve and the smoke scripts go in `supabase/functions/.env`
+(git-ignored). On the hosted project they're set with `npx supabase secrets set`.
+
+| Secret | Used by | Notes |
+|---|---|---|
+| `BOULEVARD_BASE_URL`, `BOULEVARD_CLIENT_ID`, `BOULEVARD_CLIENT_SECRET`, `BOULEVARD_BUSINESS_ID` | booking, webhooks, jobs | The mock today; Boulevard's sandbox is the same code with other values |
+| `MOCK_BLVD_*`, `MOCK_WEBHOOK_URL` | mock-boulevard | Mock only |
+| `BOOKING_ALLOWED_ORIGINS` | booking | CORS allow-list |
+| `WEBHOOK_JOBS_SECRET` | webhook-jobs | Same value as `webhook_jobs_secret` in Vault, which the cron job sends |
+| `SEGMENT_WRITE_KEY` | booking, webhooks, jobs | Server source key. Optional |
+| `AUTOMATIONS_WEBHOOK_URL`, `AUTOMATIONS_SECRET` | webhooks, jobs | n8n. Optional |
+
+Only `VITE_` variables reach the browser, and only public values go there (the publishable
+key, Segment's browser key).
+
+## Checks
+
+CI (`.github/workflows/ci.yml`) runs these on every push and pull request:
+
+```bash
+npm run lint && npm run typecheck && npm test && npm run build
+```
+
+```bash
+npx supabase db start && npx supabase test db
+```
+
+Against the hosted project, before calling a change done:
+
+```bash
+npm run probe:rls
+```
+
+```bash
+bash scripts/smoke-booking.sh
+```
+
+```bash
+bash scripts/smoke-webhooks.sh
+```
+
+## Docs
+
+- [docs/tracking-plan.md](docs/tracking-plan.md): Segment events and which destination gets what.
+- [docs/production-checklist.md](docs/production-checklist.md): what changes between this demo and production.
+- [PLAN.md](PLAN.md): build steps, decisions and runbooks.
+- [CLAUDE.md](CLAUDE.md): rules for AI coding tools in this repo.

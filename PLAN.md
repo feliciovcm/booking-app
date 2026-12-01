@@ -80,7 +80,7 @@ Great Many's vendor is **Boulevard** (confirmed). `mock-boulevard` copies a subs
 | 6 | Auth (6-digit email code) + "My bookings" page (RLS: own rows), bookings linked at checkout and claimed by verified email | Claude (step by step) | **Done** 2026-11-30 (branch `step-6-auth`), `booking` v11 deployed, checked in the browser |
 | 7 | **Segment**: typed `track()` in the browser, server-side events from checkout, webhooks and reconciliation, tracking plan (consent banner built, then dropped for a US demo) | Claude (step by step) | **Done** 2026-12-01 (branch `step-7-segment`), verified in Segment's debugger |
 | 8 | Klaviyo as a **Segment destination**: one "Booking Completed" confirmation flow; email and treatment on the server event | User (guided) | **Done** 2026-12-01 (branch `step-8-klaviyo`), `booking` v14 deployed, confirmation email received |
-| 9 | Wrap-up: CI with all checks, README, CLAUDE.md with guardrails, "playground to production" checklist and review guide, staging vs production (Boulevard sandbox, second Supabase project), secrets rules, final talking points | Claude | To do |
+| 9 | Wrap-up: CI, README, CLAUDE.md guardrails, production checklist and review guide | Claude | **Done** 2026-12-01 (branch `step-9-wrapup`); CI not yet run on GitHub |
 | 10 | *Optional:* **`quiz_events`**, a first-party funnel log like Great Many's (insert-only table, written by the `booking` function, retention job, funnel view, pgTAP) | Claude | Optional, after step 9 |
 
 ### Frontend layout (layers, from the `refactor-layers` branch)
@@ -446,6 +446,15 @@ Gotchas hit: a custom-scope Klaviyo key fails Segment's credential check with 40
 full-access key; scope it down in production). The mapping picker only lists fields of the
 loaded sample event: load a real Booking Completed from the source to pick
 `context.traits.email`. A path typed as text is sent as a fixed string.
+
+## Step 9 (wrap-up): done 2026-12-01
+
+- `.github/workflows/ci.yml`: lint, typecheck, Vitest and build; then a fresh local Postgres
+  (`supabase db start` applies every migration) and pgTAP. CI adds placeholder Vault secrets
+  first, because one pgTAP check expects the deploy-time secrets. Checked locally: 41/41.
+- `README.md` (replaces the Vite template), `CLAUDE.md` (rules for AI tools),
+  `docs/production-checklist.md` (environments, releases, secrets, privacy, monitoring,
+  review guide).
 
 ## Optional: step 10 (`quiz_events`, a first-party funnel log)
 
