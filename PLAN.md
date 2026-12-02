@@ -80,7 +80,7 @@ Great Many's vendor is **Boulevard** (confirmed). `mock-boulevard` copies a subs
 | 6 | Auth (6-digit email code) + "My bookings" page (RLS: own rows), bookings linked at checkout and claimed by verified email | Claude (step by step) | **Done** 2026-11-30 (branch `step-6-auth`), `booking` v11 deployed, checked in the browser |
 | 7 | **Segment**: typed `track()` in the browser, server-side events from checkout, webhooks and reconciliation, tracking plan (consent banner built, then dropped for a US demo) | Claude (step by step) | **Done** 2026-12-01 (branch `step-7-segment`), verified in Segment's debugger |
 | 8 | Klaviyo as a **Segment destination**: one "Booking Completed" confirmation flow; email and treatment on the server event | User (guided) | **Done** 2026-12-01 (branch `step-8-klaviyo`), `booking` v14 deployed, confirmation email received |
-| 9 | Wrap-up: CI, README, CLAUDE.md guardrails, production checklist and review guide | Claude | **Done** 2026-12-01 (branch `step-9-wrapup`); CI not yet run on GitHub |
+| 9 | Wrap-up: CI, README, CLAUDE.md guardrails, production checklist and review guide | Claude | **Done** 2026-12-01 (branch `step-9-wrapup`), CI green on GitHub |
 | 10 | *Optional:* **`quiz_events`**, a first-party funnel log like Great Many's (insert-only table, written by the `booking` function, retention job, funnel view, pgTAP) | Claude | Optional, after step 9 |
 
 ### Frontend layout (layers, from the `refactor-layers` branch)

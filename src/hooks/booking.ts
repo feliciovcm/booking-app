@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { bookingApi, isBookingError, type Client } from "../api/booking";
 import { checkoutAnalytics } from "../lib/analytics";
@@ -87,15 +87,23 @@ export function useAvailableDates(session: Session, from: string, to: string) {
   });
 }
 
-export function useAvailableTimes(session: Session, date: string | undefined) {
+/**
+ * Times for each of these days, so the page can list them all. Boulevard asks for one query
+ * at a time, so each day waits for the one before; days appear as their times arrive.
+ */
+export function useTimesByDay(session: Session, dates: string[] | undefined) {
   const sessionId = session.data;
-  return useQuery({
-    queryKey: ["booking-times", sessionId, date],
-    // Only after the visitor picks a day (the vendor asks for queries on user action).
-    enabled: Boolean(sessionId && date),
-    staleTime: 30_000,
-    retry: retryTransient,
-    queryFn: () => bookingApi.times(sessionId!, date!).then((r) => r.times, resetOnExpiry(session)),
+  const queryClient = useQueryClient();
+  const days = dates ?? [];
+  const keyFor = (date: string) => ["booking-times", sessionId, date];
+  return useQueries({
+    queries: days.map((date, i) => ({
+      queryKey: keyFor(date),
+      enabled: Boolean(sessionId) && (i === 0 || queryClient.getQueryState(keyFor(days[i - 1]))?.status !== "pending"),
+      staleTime: 30_000,
+      retry: retryTransient,
+      queryFn: () => bookingApi.times(sessionId!, date).then((r) => r.times, resetOnExpiry(session)),
+    })),
   });
 }
 

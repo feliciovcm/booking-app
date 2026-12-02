@@ -114,7 +114,8 @@ describe("CheckoutStep", () => {
     await fillForm();
     await book();
 
-    expect(await screen.findByRole("heading", { name: "Wed, Nov 25 at 9:00 AM" })).toBeInTheDocument();
+    // Token, checkout, navigation and catalog reads in a row: slower than the 1 s default on CI.
+    expect(await screen.findByRole("heading", { name: "Wed, Nov 25 at 9:00 AM" }, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.getByText("You're booked")).toBeInTheDocument();
     expect(url()).toBe("/book/confirmed?service=prp&location=noho&at=2026-11-25T14%3A00%3A00.000Z");
     // The booking is done: its session and key are gone, so the next booking starts clean.

@@ -27,3 +27,11 @@ export function formatTime(iso: string, timeZone: string): string {
 
 /** Whole minutes from now until an instant, at least 1 (for "we'll keep it for N minutes"). */
 export const minutesUntil = (iso: string, now = Date.now()) => Math.max(1, Math.round((Date.parse(iso) - now) / 60_000));
+
+export type DayPeriod = "morning" | "afternoon" | "evening";
+
+/** Morning before noon, afternoon until 5 PM, evening after, in the clinic's time zone. */
+export function periodOf(iso: string, timeZone: string): DayPeriod {
+  const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone }).format(new Date(iso)));
+  return hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
+}

@@ -28,7 +28,6 @@ vi.mock("../../lib/supabase", async () => ({
 
 let fake: ReturnType<typeof installFakeBooking>;
 const SLOT_URL = "/book/slot?service=prp&location=noho";
-const url = () => screen.getByTestId("url").textContent;
 const calls = (action: string) => fake.state.calls.filter((c) => c.action === action);
 
 beforeEach(() => {
@@ -45,42 +44,48 @@ afterEach(() => {
 });
 
 describe("SlotStep", () => {
-  it("starts one session and lists two weeks of days, without loading times yet", async () => {
+  it("starts one session and lists each day with its times, asking for one day at a time", async () => {
     renderAt(SLOT_URL);
-    expect(await screen.findByRole("button", { name: "Wed, Nov 25" })).toBeInTheDocument();
+    const morning = await screen.findByRole("list", { name: "Morning times on Wed, Nov 25" });
+    expect(within(morning).getAllByRole("button").map((b) => b.textContent)).toEqual(["9:00 AM", "10:00 AM"]); // clinic time
+    expect(await screen.findByText("No times this day")).toBeInTheDocument(); // Nov 26 is full
+
     expect(calls("start")).toHaveLength(1);
     expect(calls("start")[0].body).toEqual({ action: "start", location: "noho", service: "prp" });
     expect(calls("dates")[0].body).toMatchObject({ sessionId: "fake|s1", from: "2026-11-24", to: "2026-12-07" });
-    expect(calls("times")).toHaveLength(0); // Boulevard: query times only after the visitor picks a day
+    expect(calls("times").map((c) => c.body.date)).toEqual(["2026-11-25", "2026-11-26"]);
 
     const { headers } = calls("start")[0];
     expect(headers.get("apikey")).toBe("sb_publishable_test");
     expect(headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("puts the chosen day in the URL and shows times in the clinic's time zone", async () => {
+  it("filters by time of day, saying when a day has none", async () => {
+    fake.state.times["2026-11-26"] = [{ id: "t3", start: "2026-11-26T19:00:00.000Z" }]; // 2:00 PM in New York
     renderAt(SLOT_URL);
-    await userEvent.click(await screen.findByRole("button", { name: "Wed, Nov 25" }));
-    expect(url()).toBe(`${SLOT_URL}&date=2026-11-25`);
-    const times = await screen.findByRole("list", { name: "Times on Wed, Nov 25" });
-    expect(within(times).getAllByRole("button").map((b) => b.textContent)).toEqual(["9:00 AM", "10:00 AM"]);
-  });
+    await screen.findByRole("list", { name: "Afternoon times on Thu, Nov 26" });
 
-  it("loads times straight away for a deep link that already has a day", async () => {
-    renderAt(`${SLOT_URL}&date=2026-11-25`);
-    expect(await screen.findByRole("button", { name: "9:00 AM" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Afternoon" }));
+    expect(screen.getByRole("button", { name: "Afternoon" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "9:00 AM" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2:00 PM" })).toBeInTheDocument();
+    expect(screen.getAllByText("No times this day")).toHaveLength(1); // Nov 25 only has mornings
+
+    await userEvent.click(screen.getByRole("button", { name: "Evening" }));
+    expect(screen.getAllByText("No times this day")).toHaveLength(2);
   });
 
   it("holds a time and says for how long", async () => {
-    renderAt(`${SLOT_URL}&date=2026-11-25`);
+    renderAt(SLOT_URL);
     await userEvent.click(await screen.findByRole("button", { name: "9:00 AM" }));
     expect(await screen.findByRole("heading", { name: "Wed, Nov 25 at 9:00 AM" })).toBeInTheDocument();
     expect(screen.getByText("We'll keep this time for you for 30 minutes.")).toBeInTheDocument();
     expect(calls("hold")[0].body).toEqual({ action: "hold", sessionId: "fake|s1", slotId: "t1" });
+    expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "/book/checkout?service=prp&location=noho&date=2026-11-25");
   });
 
   it("explains when someone else got the time, and refreshes the list", async () => {
-    renderAt(`${SLOT_URL}&date=2026-11-25`);
+    renderAt(SLOT_URL);
     const nine = await screen.findByRole("button", { name: "9:00 AM" });
     fake.state.taken.add("t1"); // another visitor books 9:00 meanwhile
     await userEvent.click(nine);
@@ -95,25 +100,25 @@ describe("SlotStep", () => {
     fake.state.next.dates = [fake.error(409, "SESSION_EXPIRED")];
     renderAt(SLOT_URL);
 
-    expect(await screen.findByRole("button", { name: "Wed, Nov 25" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Wed, Nov 25" })).toBeInTheDocument();
     expect(calls("dates").map((c) => c.body.sessionId)).toEqual(["fake|old", "fake|s1"]);
     expect(sessionStorage.getItem("booking-session:prp:noho")).toBe("fake|s1");
   });
 
   it("reuses the session after a refresh instead of starting another", async () => {
     const first = renderAt(SLOT_URL);
-    await screen.findByRole("button", { name: "Wed, Nov 25" });
+    await screen.findByRole("heading", { name: "Wed, Nov 25" });
     first.unmount();
 
     renderAt(SLOT_URL);
-    await screen.findByRole("button", { name: "Wed, Nov 25" });
+    await screen.findByRole("heading", { name: "Wed, Nov 25" });
     expect(calls("start")).toHaveLength(1);
   });
 
   it("retries when the booking service is briefly unavailable", async () => {
     fake.state.next.dates = [fake.error(503, "UNAVAILABLE")];
     renderAt(SLOT_URL);
-    expect(await screen.findByRole("button", { name: "Wed, Nov 25" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Wed, Nov 25" }, { timeout: 3000 })).toBeInTheDocument();
     expect(calls("dates")).toHaveLength(2);
   });
 
