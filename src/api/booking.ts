@@ -5,7 +5,8 @@ import { authApi } from "./auth";
 // Client for our `booking` edge function. The browser never talks to the booking vendor
 // and never knows which one it is: it gets an opaque sessionId and our own error codes.
 
-export type Slot = { id: string; start: string };
+/** A time from the availability snapshot: the clinic's date and the UTC start. */
+export type SnapshotTime = { date: string; start: string };
 export type Hold = { start: string; expiresAt: string };
 /** Who the booking is for. Phone, when given, is E.164 (+12125550123). */
 export type Client = { firstName: string; lastName: string; email: string; phone?: string };
@@ -60,9 +61,8 @@ async function request<T>(body: Record<string, unknown>): Promise<T> {
 
 export const bookingApi = {
   start: (location: string, service: string) => request<{ sessionId: string }>({ action: "start", location, service }),
-  dates: (sessionId: string, from: string, to: string) => request<{ dates: string[] }>({ action: "dates", sessionId, from, to }),
-  times: (sessionId: string, date: string) => request<{ times: Slot[] }>({ action: "times", sessionId, date }),
-  hold: (sessionId: string, slotId: string) => request<Hold>({ action: "hold", sessionId, slotId }),
+  /** Holds a time from the availability snapshot; the server checks it live first. */
+  hold: (sessionId: string, time: SnapshotTime) => request<Hold>({ action: "hold", sessionId, date: time.date, start: time.start }),
   summary: (sessionId: string) => request<{ hold: Hold | null }>({ action: "summary", sessionId }),
   checkout: (input: {
     sessionId: string;

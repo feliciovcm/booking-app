@@ -7,6 +7,8 @@ import { installFakeBooking } from "../helpers/fake-booking";
 import { fakeSegment } from "../helpers/fake-segment";
 import { renderAt } from "../helpers/render";
 
+// Hoisted with vi.mock, so it's read from the helper inside the factory.
+const { fakeAvailabilityQuery } = await vi.hoisted(async () => await import("../helpers/fake-booking"));
 vi.mock("../../lib/supabase", async () => ({
   SUPABASE_URL: "https://test.supabase.co",
   SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
@@ -15,7 +17,9 @@ vi.mock("../../lib/supabase", async () => ({
     from: (table: string) =>
       table === "consult_requests"
         ? { insert: async () => ({ error: null }) }
-        : {
+        : table === "availability_snapshot"
+          ? fakeAvailabilityQuery()
+          : {
             select: () => ({
               order: async () => ({
                 data:
@@ -75,7 +79,9 @@ describe("browser analytics", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-24T15:00:00Z"));
     renderAt("/book/slot?service=prp&location=noho&date=2026-11-25");
-    await userEvent.click(await screen.findByRole("button", { name: "9:00 AM" }));
+    const nine = await screen.findByRole("button", { name: "9:00 AM" });
+    await waitFor(() => expect(nine).toBeEnabled()); // holding needs the vendor session
+    await userEvent.click(nine);
     await waitFor(() => expect(tracks()).toContainEqual(["Time Held", { treatment: "prp", location: "noho" }]));
   });
 

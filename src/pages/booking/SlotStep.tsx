@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, Navigate } from "react-router";
-import { BookingApiError, type Slot } from "../../api/booking";
+import { BookingApiError, type SnapshotTime } from "../../api/booking";
 import { track } from "../../hooks/analytics";
-import { useAvailableDates, useBookingSession, useHold, useTimesByDay } from "../../hooks/booking";
+import { useAvailability, useBookingSession, useHold } from "../../hooks/booking";
 import { useLocations, useTreatments } from "../../hooks/catalog";
 import { addDays, formatDay, formatTime, minutesUntil, periodOf, todayIn, type DayPeriod } from "../../utils/time";
 import { QueryState } from "../../components/QueryState";
@@ -24,13 +24,13 @@ export function SlotStep() {
 
   const treatment = treatments.data?.find((t) => t.slug === params.service);
   const location = locations.data?.find((l) => l.slug === params.location);
-  // Only start a vendor session for a real treatment at a real clinic.
+  // Only start a vendor session for a real treatment at a real clinic. It's needed to hold
+  // a time; the days and times themselves come from the snapshot, in parallel.
   const session = useBookingSession(treatment?.slug, location?.slug);
 
   const timeZone = location?.timezone ?? "UTC";
   const from = todayIn(timeZone);
-  const dates = useAvailableDates(session, from, addDays(from, DAYS_SHOWN - 1));
-  const timesByDay = useTimesByDay(session, dates.data);
+  const days = useAvailability(location?.id, treatment?.id, from, addDays(from, DAYS_SHOWN - 1));
   const hold = useHold(session);
 
   if (!params.service) return <Navigate to={stepUrl("services", {})} replace />;
@@ -39,8 +39,8 @@ export function SlotStep() {
   if (treatments.isSuccess && !treatment) return <Navigate to={stepUrl("services", {})} replace />;
   if (locations.isSuccess && !location) return <Navigate to={stepUrl("location", { service: params.service })} replace />;
 
-  const pick = (slot: Slot) =>
-    hold.mutate(slot.id, {
+  const pick = (time: SnapshotTime) =>
+    hold.mutate(time, {
       onSuccess: () => track("Time Held", { treatment: params.service!, location: params.location! }),
     });
   const heldDay = hold.data && todayIn(timeZone, new Date(hold.data.start));
@@ -61,13 +61,19 @@ export function SlotStep() {
         ))}
       </div>
 
-      {session.isError ? (
-        <BookingProblem error={session.error} retry={() => session.refetch()} />
-      ) : (
-        <QueryState query={session.isSuccess ? dates : session} label="available days" />
+      {session.isError ? <BookingProblem error={session.error} retry={() => session.refetch()} /> : <QueryState query={days} label="available days" />}
+
+      {days.data?.length === 0 && (
+        // The snapshot has no rows for this pair yet (a new clinic, or the job is catching up).
+        <div className="card" role="status">
+          <p>We're still loading this clinic's calendar. It usually takes a minute or two, and this page will update on its own.</p>
+          <Link to="/book/call" className="button secondary">
+            Request a call instead
+          </Link>
+        </div>
       )}
 
-      {dates.data?.length === 0 && (
+      {days.data && days.data.length > 0 && days.data.every((d) => d.times.length === 0) && (
         <div className="card">
           <p>No openings in the next two weeks.</p>
           <Link to="/book/call" className="button secondary">
@@ -76,51 +82,47 @@ export function SlotStep() {
         </div>
       )}
 
-      {dates.data?.map((date, i) => {
-        const times = timesByDay[i];
-        if (!times || times.isPending) {
-          // Only the day being loaded says so; later days wait their turn quietly.
-          return times?.fetchStatus === "fetching" ? (
-            <p key={date} className="muted">
-              Loading times for {formatDay(date)}…
-            </p>
-          ) : null;
-        }
-        if (times.isError) return <BookingProblem key={date} error={times.error} retry={() => times.refetch()} />;
-
-        const shown = times.data.filter((slot) => period === "any" || periodOf(slot.start, timeZone) === period);
-        if (shown.length === 0) {
+      {days.data?.some((d) => d.times.length > 0) &&
+        days.data.map(({ date, times }) => {
+          const shown = times.filter((t) => period === "any" || periodOf(t.start, timeZone) === period);
+          if (shown.length === 0) {
+            return (
+              <section key={date} className="card day day-empty">
+                <h2>{formatDay(date)}</h2>
+                <span className="tag">No times this day</span>
+              </section>
+            );
+          }
           return (
-            <section key={date} className="card day day-empty">
+            <section key={date} className="card day">
               <h2>{formatDay(date)}</h2>
-              <span className="tag">No times this day</span>
+              {PERIODS.map(({ value, label }) => {
+                const starts = shown.filter((t) => periodOf(t.start, timeZone) === value);
+                if (starts.length === 0) return null;
+                return (
+                  <div key={value}>
+                    <p className="period">{label}</p>
+                    <ul className="times" aria-label={`${label} times on ${formatDay(date)}`}>
+                      {starts.map(({ start }) => (
+                        <li key={start}>
+                          <button
+                            type="button"
+                            className={`chip${hold.variables?.start === start ? " selected" : ""}`}
+                            // Holding needs the vendor session; it's usually ready long before a click.
+                            disabled={hold.isPending || !session.isSuccess}
+                            onClick={() => pick({ date, start })}
+                          >
+                            {formatTime(start, timeZone)}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
             </section>
           );
-        }
-        return (
-          <section key={date} className="card day">
-            <h2>{formatDay(date)}</h2>
-            {PERIODS.map(({ value, label }) => {
-              const slots = shown.filter((slot) => periodOf(slot.start, timeZone) === value);
-              if (slots.length === 0) return null;
-              return (
-                <div key={value}>
-                  <p className="period">{label}</p>
-                  <ul className="times" aria-label={`${label} times on ${formatDay(date)}`}>
-                    {slots.map((slot) => (
-                      <li key={slot.id}>
-                        <button type="button" className={`chip${hold.variables === slot.id ? " selected" : ""}`} disabled={hold.isPending} onClick={() => pick(slot)}>
-                          {formatTime(slot.start, timeZone)}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </section>
-        );
-      })}
+        })}
 
       {(hold.isPending || hold.isError || hold.data) && (
         // Stays in view at the bottom: the visitor may have picked a time far down the list.

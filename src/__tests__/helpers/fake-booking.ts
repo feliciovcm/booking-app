@@ -4,8 +4,37 @@ import { vi } from "vitest";
 // contract (actions, sessionId, error codes), records every call, and lets a test
 // script the next response for an action. It also fakes the vendor's card tokenizer,
 // which the browser calls directly (any URL ending in /cards/tokenize).
+//
+// The availability snapshot (read from Postgres, not the function) comes from the same
+// `times`: see fakeAvailabilityQuery, for the tests' supabase mock.
 
 type Reply = { status: number; body: unknown };
+
+type State = ReturnType<typeof installFakeBooking>["state"];
+let current: State | null = null;
+
+/** supabase.from("availability_snapshot"): every fake day in the range, taken times left out. */
+export function fakeAvailabilityQuery() {
+  const range = { from: "0000-00-00", to: "9999-99-99" };
+  const query = {
+    select: () => query,
+    eq: () => query,
+    gte: (_c: string, v: string) => ((range.from = v), query),
+    lte: (_c: string, v: string) => ((range.to = v), query),
+    order: async () => ({
+      data: Object.entries(current?.times ?? {})
+        .filter(([date]) => date >= range.from && date <= range.to)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, times]) => ({
+          date,
+          times: times.filter((t) => !current!.taken.has(t.id)).map((t) => ({ start: t.start })),
+          fetched_at: "2026-11-24T14:55:00.000Z",
+        })),
+      error: null,
+    }),
+  };
+  return query;
+}
 
 export function installFakeBooking() {
   const state = {
@@ -20,7 +49,6 @@ export function installFakeBooking() {
     sessions: 0,
     /** What claim answers: how many guest bookings it linked. */
     claimed: 0,
-    dates: ["2026-11-25", "2026-11-26"],
     times: {
       "2026-11-25": [
         { id: "t1", start: "2026-11-25T14:00:00.000Z" }, // 9:00 AM in New York
@@ -49,17 +77,16 @@ export function installFakeBooking() {
     switch (body.action) {
       case "start":
         return json(200, { sessionId: `fake|s${++state.sessions}` });
-      case "dates":
-        return json(200, { dates: state.dates });
-      case "times":
-        return json(200, { times: (state.times[body.date] ?? []).filter((t) => !state.taken.has(t.id)) });
-      case "hold":
-        if (state.taken.has(body.slotId)) return error(409, "SLOT_UNAVAILABLE", "Time is no longer available, please select another.");
-        state.taken.add(body.slotId);
+      case "hold": {
+        // By date and start, like the snapshot page sends: the server checks it live.
+        const slot = (state.times[body.date] ?? []).find((t) => t.start === body.start);
+        if (!slot || state.taken.has(slot.id)) return error(409, "SLOT_UNAVAILABLE", "That time was just taken. Please pick another.");
+        state.taken.add(slot.id);
         return json(200, {
-          start: Object.values(state.times).flat().find((t) => t.id === body.slotId)!.start,
+          start: slot.start,
           expiresAt: "2026-11-24T15:30:00.000Z", // 30 minutes after the tests' fixed "now"
         });
+      }
       case "summary":
         return json(200, { hold: state.hold });
       case "checkout": {
@@ -74,5 +101,6 @@ export function installFakeBooking() {
     }
   });
 
+  current = state;
   return { state, error: (status: number, code: string, message = "Scripted error") => ({ status, body: { error: { code, message } } }) };
 }

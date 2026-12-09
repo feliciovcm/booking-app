@@ -164,21 +164,34 @@ export function createBoulevard(config: BoulevardConfig, log: Log): BookingProvi
   const completedAt = (cartId: string) =>
     call<{ cart: { completedAt: string | null } | null }>("CartCompletedAt", `query CartCompletedAt($id: ID!) { cart(id: $id) { completedAt } }`, { id: cartId });
 
+  /** In Boulevard, a booking session is a cart holding the one service. */
+  async function createCartWith(locationId: string, serviceId: string) {
+    const created = await call<{ createCart: { cart: { id: string } } }>(
+      "CreateCart",
+      `mutation CreateCart($locationId: ID!) { createCart(input: { locationId: $locationId }) { cart { id } } }`,
+      { locationId },
+    );
+    const cartId = created.createCart.cart.id;
+    await call(
+      "AddCartSelectedBookableItem",
+      `mutation AddCartSelectedBookableItem($id: ID!, $itemId: ID!) { addCartSelectedBookableItem(input: { id: $id, itemId: $itemId }) { cart { id } } }`,
+      { id: cartId, itemId: serviceId },
+    );
+    return { sessionId: cartId };
+  }
+
   return {
     async startSession(locationId, serviceId) {
-      const created = await call<{ createCart: { cart: { id: string } } }>(
-        "CreateCart",
-        `mutation CreateCart($locationId: ID!) { createCart(input: { locationId: $locationId }) { cart { id } } }`,
-        { locationId },
-      );
-      const cartId = created.createCart.cart.id;
-      await call(
-        "AddCartSelectedBookableItem",
-        `mutation AddCartSelectedBookableItem($id: ID!, $itemId: ID!) { addCartSelectedBookableItem(input: { id: $id, itemId: $itemId }) { cart { id } } }`,
-        { id: cartId, itemId: serviceId },
-      );
-      // In Boulevard, a booking session is a cart.
-      return { sessionId: cartId };
+      // A mutation isn't retried after a 503 (it may have run), but a whole new cart is
+      // safe: an extra empty cart books nothing. So start over, up to maxRetries times.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await createCartWith(locationId, serviceId);
+        } catch (error) {
+          if (!(error instanceof BookingError && error.retryable) || attempt >= maxRetries) throw error;
+          await sleep(backoff(attempt));
+        }
+      }
     },
 
     async availableDates(cartId, from, to) {

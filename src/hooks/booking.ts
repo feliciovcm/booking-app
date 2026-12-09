@@ -1,6 +1,7 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { bookingApi, isBookingError, type Client } from "../api/booking";
+import { fetchAvailability, type AvailabilityDay } from "../api/availability";
+import { bookingApi, isBookingError, type Client, type SnapshotTime } from "../api/booking";
 import { checkoutAnalytics } from "../lib/analytics";
 
 // Retry only what retrying can fix, at most twice.
@@ -75,46 +76,31 @@ const resetOnExpiry = (session: Session) => (error: unknown) => {
   throw error;
 };
 
-export function useAvailableDates(session: Session, from: string, to: string) {
-  const sessionId = session.data;
+/** Every day in [from, to] with its times, from the snapshot table, in one query. */
+export function useAvailability(locationId: string | undefined, treatmentId: string | undefined, from: string, to: string) {
   return useQuery({
-    queryKey: ["booking-dates", sessionId, from, to],
-    enabled: Boolean(sessionId),
-    // Short and per session: dates change as the calendar fills.
+    queryKey: ["availability", locationId, treatmentId, from, to],
+    enabled: Boolean(locationId && treatmentId),
+    // The table itself is refreshed every few minutes; re-reading it is cheap.
     staleTime: 60_000,
-    retry: retryTransient,
-    queryFn: () => bookingApi.dates(sessionId!, from, to).then((r) => r.dates, resetOnExpiry(session)),
-  });
-}
-
-/**
- * Times for each of these days, so the page can list them all. Boulevard asks for one query
- * at a time, so each day waits for the one before; days appear as their times arrive.
- */
-export function useTimesByDay(session: Session, dates: string[] | undefined) {
-  const sessionId = session.data;
-  const queryClient = useQueryClient();
-  const days = dates ?? [];
-  const keyFor = (date: string) => ["booking-times", sessionId, date];
-  return useQueries({
-    queries: days.map((date, i) => ({
-      queryKey: keyFor(date),
-      enabled: Boolean(sessionId) && (i === 0 || queryClient.getQueryState(keyFor(days[i - 1]))?.status !== "pending"),
-      staleTime: 30_000,
-      retry: retryTransient,
-      queryFn: () => bookingApi.times(sessionId!, date).then((r) => r.times, resetOnExpiry(session)),
-    })),
+    // No rows yet: the refresh job hasn't reached this clinic and treatment. Check again soon.
+    refetchInterval: (query) => (query.state.data?.length === 0 ? 20_000 : false),
+    queryFn: () => fetchAvailability(locationId!, treatmentId!, from, to),
   });
 }
 
 export function useHold(session: Session) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (slotId: string) => bookingApi.hold(session.data!, slotId),
-    onError: (error) => {
+    mutationFn: (time: SnapshotTime) => bookingApi.hold(session.data!, time),
+    onError: (error, time) => {
       if (isBookingError(error, "SESSION_EXPIRED")) session.reset();
-      // Someone else got it: refresh the times so the visitor sees what's really left.
-      if (isBookingError(error, "SLOT_UNAVAILABLE")) void queryClient.invalidateQueries({ queryKey: ["booking-times", session.data] });
+      // Someone else got it (the snapshot was stale): take it off the page right away.
+      if (isBookingError(error, "SLOT_UNAVAILABLE")) {
+        queryClient.setQueriesData<AvailabilityDay[]>({ queryKey: ["availability"] }, (days) =>
+          days?.map((d) => (d.date === time.date ? { ...d, times: d.times.filter((t) => t.start !== time.start) } : d)),
+        );
+      }
     },
   });
 }

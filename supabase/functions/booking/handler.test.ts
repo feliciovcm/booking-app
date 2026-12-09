@@ -11,7 +11,7 @@ import { clearTokenCache, createBoulevard } from "../_shared/boulevard.ts";
 import { createHandler as createMock } from "../mock-boulevard/handler.ts";
 import { memoryStore } from "../mock-boulevard/memory-store.ts";
 import { SERVICES, VENDOR_LOCATIONS } from "../mock-boulevard/slots.ts";
-import { createHandler, type AuthUser, type BookingRow, type BookingsRepo, type Deps, type Mapping } from "./handler.ts";
+import { createHandler, type AuthUser, type BookingRow, type BookingsRepo, type Deps, type FunnelEvent, type Mapping } from "./handler.ts";
 
 const KEY = "sb_publishable_test";
 const ORIGIN = "http://localhost:5173";
@@ -77,6 +77,7 @@ let mock: ReturnType<typeof createMock>;
 let deps: Deps;
 let forwarded: AutomationEvent[];
 let tracked: ServerTrack[];
+let funnel: FunnelEvent[];
 
 // Access tokens the fake Auth knows. The publishable key is not one of them: it means "guest".
 const USERS: Record<string, AuthUser> = {
@@ -95,6 +96,7 @@ beforeEach(() => {
   bookings = memoryBookings();
   forwarded = [];
   tracked = [];
+  funnel = [];
   mock = createMock({
     clientId: "app",
     clientSecret: "c2VjcmV0",
@@ -133,6 +135,7 @@ beforeEach(() => {
     },
     forward: (event) => forwarded.push(event),
     track: (input) => tracked.push(input),
+    funnel: (event) => void funnel.push(event),
     users: { fromToken: async (token) => USERS[token] ?? null },
     sink: { log: push, warn: push, error: push },
   };
@@ -187,6 +190,25 @@ describe("booking function (Boulevard behind it)", () => {
     const sessionId = await start();
     failNext = ["503", "503", "503"];
     expect(await call({ action: "times", sessionId, date: "2026-11-25" })).toMatchObject({ status: 503, body: { error: { code: "UNAVAILABLE" } } });
+  });
+});
+
+describe("hold by start time (from the availability snapshot)", () => {
+  it("checks the day live and holds the vendor's time with that start", async () => {
+    const sessionId = await start("atlanta");
+    const res = await call({ action: "hold", sessionId, date: "2026-11-26", start: "2026-11-26T15:00:00.000Z" });
+    expect(res).toMatchObject({ status: 200, body: { start: "2026-11-26T15:00:00.000Z" } });
+  });
+
+  it("says the time was taken when the vendor no longer has it (the snapshot was stale)", async () => {
+    const sessionId = await start("atlanta");
+    const res = await call({ action: "hold", sessionId, date: "2026-11-26", start: "2026-11-26T16:00:00.000Z" });
+    expect(res).toMatchObject({ status: 409, body: { error: { code: "SLOT_UNAVAILABLE", message: "That time was just taken. Please pick another." } } });
+  });
+
+  it("refuses a hold with neither a slot id nor a day and start", async () => {
+    const sessionId = await start("atlanta");
+    expect((await call({ action: "hold", sessionId, date: "2026-11-26" })).status).toBe(400);
   });
 });
 
@@ -552,5 +574,24 @@ describe("analytics: Booking Completed from checkout", () => {
     const { sessionId } = await held();
     const res = await call(await checkoutBody(sessionId, { analytics: { anonymousId: "x".repeat(500) } }));
     expect(res).toMatchObject({ status: 400, body: { error: { code: "INVALID_REQUEST" } } });
+  });
+});
+
+describe("funnel log (quiz_events)", () => {
+  it("logs session started (with the treatment), time held and booked, once each", async () => {
+    const { sessionId } = await held();
+    await call(await checkoutBody(sessionId));
+    await call(await checkoutBody(sessionId)); // a retry answers from our table: not a second booking
+    expect(funnel).toEqual([
+      { sessionId, slideKey: "slot", eventType: "session_started", value: "prp" },
+      { sessionId, slideKey: "slot", eventType: "time_held" },
+      { sessionId, slideKey: "checkout", eventType: "booked" },
+    ]);
+  });
+
+  it("logs nothing for a step that failed", async () => {
+    const sessionId = await start("atlanta");
+    await call({ action: "hold", sessionId, slotId: "other" }); // taken
+    expect(funnel.map((e) => e.eventType)).toEqual(["session_started"]);
   });
 });

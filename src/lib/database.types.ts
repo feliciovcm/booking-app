@@ -39,6 +39,31 @@ export type Database = {
   }
   public: {
     Tables: {
+      availability_snapshot: {
+        Row: {
+          date: string
+          fetched_at: string
+          location_id: string
+          times: Json
+          treatment_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          date: string
+          fetched_at?: string
+          location_id: string
+          times?: Json
+          treatment_id: string
+        }
+        Update: {
+          date?: string
+          fetched_at?: string
+          location_id?: string
+          times?: Json
+          treatment_id?: string
+        }
+        Relationships: []
+      }
       bookings: {
         Row: {
           analytics_anonymous_id: string | null

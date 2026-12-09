@@ -9,6 +9,8 @@
 // POST { action: "dates", sessionId, from, to } -> { dates: ["2026-11-25", ...] }
 // POST { action: "times", sessionId, date }     -> { times: [{ id, start }] }   start is UTC ISO
 // POST { action: "hold",  sessionId, slotId }   -> { start, expiresAt }
+// POST { action: "hold",  sessionId, date, start } -> same: a time from availability_snapshot,
+//                                               checked live first (the snapshot may be stale)
 // POST { action: "summary", sessionId }         -> { hold: { start, expiresAt } | null }
 // POST { action: "checkout", sessionId, location, service, idempotencyKey, client, cardToken }
 //                                               -> { bookingId, start }
@@ -50,6 +52,14 @@ export type BookingRow = {
   analyticsAnonymousId: string | null;
 };
 
+/** A funnel step for quiz_events (see its migration). value: the treatment, on session_started. */
+export type FunnelEvent = {
+  sessionId: string;
+  slideKey: "slot" | "checkout";
+  eventType: "session_started" | "time_held" | "booked";
+  value?: string;
+};
+
 /** Who an access token belongs to, as Supabase Auth says. */
 export type AuthUser = { id: string; email: string | null; emailVerified: boolean };
 
@@ -78,6 +88,8 @@ export type Deps = {
   forward?: (event: AutomationEvent, log: Log) => void;
   /** Sends a server event to Segment. Must not block or throw: index.ts sends in the background. */
   track?: (input: ServerTrack, log: Log) => void;
+  /** Logs a funnel step to quiz_events. Must not block or throw: index.ts writes in the background. */
+  funnel?: (event: FunnelEvent, log: Log) => void;
   /** Supabase Auth: the user behind an access token, or null if it isn't valid (expired, forged). */
   users: { fromToken(token: string): Promise<AuthUser | null> };
   sink?: Sink;
@@ -101,7 +113,8 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("start"), location: slug, service: slug }),
   z.object({ action: z.literal("dates"), sessionId, from: date, to: date }),
   z.object({ action: z.literal("times"), sessionId, date }),
-  z.object({ action: z.literal("hold"), sessionId, slotId: z.string().min(1).max(100) }),
+  // Either the vendor's slot id (from "times"), or a day and start from the snapshot.
+  z.object({ action: z.literal("hold"), sessionId, slotId: z.string().min(1).max(100).optional(), date: date.optional(), start: z.iso.datetime().optional() }),
   z.object({ action: z.literal("summary"), sessionId }),
   z.object({ action: z.literal("claim") }),
   z.object({
@@ -204,7 +217,9 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
           if (!mapping || !make) return fail(404, "NOT_BOOKABLE", "This treatment can't be booked online at this clinic.");
           fields.provider = mapping.provider;
           const { sessionId } = await make(log).startSession(mapping.vendorLocationId, mapping.vendorServiceId);
-          return reply(200, { sessionId: toSessionId(mapping.provider, sessionId) });
+          const ours = toSessionId(mapping.provider, sessionId);
+          deps.funnel?.({ sessionId: ours, slideKey: "slot", eventType: "session_started", value: body.service }, log);
+          return reply(200, { sessionId: ours });
         }
         case "dates": {
           const days = (Date.parse(body.to) - Date.parse(body.from)) / 86_400_000;
@@ -218,7 +233,17 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         }
         case "hold": {
           const s = session(body.sessionId);
-          return reply(200, await s.provider.hold(s.id, body.slotId));
+          let slotId = body.slotId;
+          if (!slotId) {
+            if (!body.date || !body.start) return fail(400, "INVALID_REQUEST", "Something about this request isn't right.");
+            // The snapshot can be minutes old: ask the vendor for that day now and hold the same start.
+            const wanted = Date.parse(body.start);
+            slotId = (await s.provider.availableTimes(s.id, body.date)).find((t) => Date.parse(t.start) === wanted)?.id;
+            if (!slotId) throw new BookingError("SLOT_UNAVAILABLE", "That time was just taken. Please pick another.");
+          }
+          const held = await s.provider.hold(s.id, slotId);
+          deps.funnel?.({ sessionId: body.sessionId, slideKey: "slot", eventType: "time_held" }, log);
+          return reply(200, held);
         }
         case "summary": {
           // Only the hold goes back: the vendor ids are for our checks, not the browser.
@@ -312,6 +337,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
               },
               log,
             );
+            deps.funnel?.({ sessionId: body.sessionId, slideKey: "checkout", eventType: "booked" }, log);
             return reply(200, { bookingId: row.id, start: row.slotStart });
           } catch (error) {
             // A definite "no": this attempt is over. Anything else (vendor down, a timeout) may

@@ -81,7 +81,7 @@ Great Many's vendor is **Boulevard** (confirmed). `mock-boulevard` copies a subs
 | 7 | **Segment**: typed `track()` in the browser, server-side events from checkout, webhooks and reconciliation, tracking plan (consent banner built, then dropped for a US demo) | Claude (step by step) | **Done** 2026-12-01 (branch `step-7-segment`), verified in Segment's debugger |
 | 8 | Klaviyo as a **Segment destination**: one "Booking Completed" confirmation flow; email and treatment on the server event | User (guided) | **Done** 2026-12-01 (branch `step-8-klaviyo`), `booking` v14 deployed, confirmation email received |
 | 9 | Wrap-up: CI, README, CLAUDE.md guardrails, production checklist and review guide | Claude | **Done** 2026-12-01 (branch `step-9-wrapup`), CI green on GitHub |
-| 10 | *Optional:* **`quiz_events`**, a first-party funnel log like Great Many's (insert-only table, written by the `booking` function, retention job, funnel view, pgTAP) | Claude | Optional, after step 9 |
+| 10 | **Availability snapshot** (one query for two weeks, like Great Many) and **`quiz_events`** (first-party funnel log) | Claude | Code done 2026-12-02 (branch `step-10-snapshot-and-quiz`), deploy pending |
 
 ### Frontend layout (layers, from the `refactor-layers` branch)
 Folders in `src/` are layers. Within each layer, one file per domain.
@@ -456,15 +456,38 @@ loaded sample event: load a real Booking Completed from the source to pick
   `docs/production-checklist.md` (environments, releases, secrets, privacy, monitoring,
   review guide).
 
-## Optional: step 10 (`quiz_events`, a first-party funnel log)
+## Step 10 (availability snapshot and quiz_events)
 
-Seen on Great Many's booking app (see INTERVIEW.md, "What I noticed on their booking app"): each step inserts a row into `quiz_events (session_id, slide_key, event_type, value)` from the browser. Ours would be about half a day:
-1. **Migration:** `quiz_events (id, session_id uuid, slide_key text, event_type text, value text, created_at)` with check constraints (a fixed `event_type` list, length limits), an index on `(session_id, created_at)`, no grants for `anon` or `authenticated`.
-2. **Writes from the `booking` function, not the browser:** it already sees every step (`start`, `dates`, `times`, `hold`, `checkout`), so rows can't be faked or blocked. (A browser insert would need insert-only grants, constraints and a per-session cap against spam.)
-3. **Retention:** `value` may hold health information, so a `pg_cron` job deletes rows after N days.
-4. **Analysis:** a `security_invoker` view with funnel counts per step and per treatment, service role only.
-5. **Tests:** pgTAP for grants and constraints, handler tests for which steps write which rows.
-6. **Decide the relationship to Segment first:** either `quiz_events` is the raw log forwarded to the warehouse or Segment, or Segment's server events replace it. Not two funnels that disagree.
+**Availability snapshot.** Great Many's slot page reads `availability_snapshot` (date, times,
+fetched_at) in one PostgREST query; a job fills it from Boulevard. We do the same:
+- `availability_snapshot (location_id, treatment_id, date, times jsonb, fetched_at)`, readable
+  by anyone, written only by the server. Times are start instants, never vendor ids.
+- `availability-refresh` (pg_cron every minute, same Vault secret as webhook-jobs): per clinic
+  and treatment, a cart, then dates, then times one day at a time; saves all 14 days (empty
+  ones too). Stalest pairs first, no new pair after 8 s, a failing pair keeps its old rows.
+- **Hit on first deploy (2026-12-02):** one 5-minute run with a 100 s budget saved 1 pair of
+  12. About 18 s in, every outgoing request from the worker failed instantly (`NETWORK`,
+  0 ms): the runtime cut the long background run off. Fix: short runs every minute
+  (migration `20261202120000`). Also the mock's random 503 on `CreateCart` (a mutation, so
+  never retried): `startSession` now starts over with a new cart, up to 2 more times.
+- The page tells "no rows yet" (calendar still loading, re-checks every 20 s) apart from
+  "rows, all empty" (no openings).
+- Holding a time sends `{ date, start }`; the booking function asks Boulevard for that day
+  live and holds the matching time, or answers SLOT_UNAVAILABLE ("That time was just
+  taken"). The page then drops that time. `slotId` holds still work (smoke scripts).
+- Trade-off to say out loud: Boulevard's guidance is not to cache times. A snapshot is fine
+  because it's only for display; the hold is always live.
+
+**quiz_events.** Written by the booking function (session_started with the treatment,
+time_held, booked), never the browser; no client grants. `quiz_funnel` view (service role
+only), nightly retention after 90 days. Relationship to Segment: tracking plan, rule 7.
+
+**Deploy:**
+1. `npx supabase db push` (snapshot + its cron job, quiz_events + retention, refresh every minute).
+2. `npx supabase functions deploy availability-refresh` and `npx supabase functions deploy booking`.
+3. Wait 5 minutes, or run the cron command once, then
+   `select location_id, treatment_id, count(*), max(fetched_at) from availability_snapshot group by 1, 2;`
+4. Check the slot page in the browser, book once, then `select * from quiz_funnel;`.
 
 ## Open items and later
 - **Move to a local Supabase stack** (`supabase start`) and seed data to `seed.sql`. That includes the vendor mappings, which differ per environment (sandbox vs production Boulevard ids).

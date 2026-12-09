@@ -164,6 +164,15 @@ export default {
     // In the background: checkout never waits on n8n.
     forward: (event, log) => EdgeRuntime.waitUntil(automations.send(event, log)),
     track: (input, log) => EdgeRuntime.waitUntil(segment.track(input, log)),
+    // quiz_events: a failed insert is only logged, never a failed booking step.
+    funnel: (event, log) =>
+      EdgeRuntime.waitUntil(
+        Promise.resolve(
+          admin.from("quiz_events").insert({ session_id: event.sessionId, slide_key: event.slideKey, event_type: event.eventType, value: event.value ?? null }),
+        ).then(({ error }) => {
+          if (error) log.warn("funnel event not saved", { eventType: event.eventType, errorCode: error.code });
+        }),
+      ),
     users: { fromToken },
     // Keys match `provider` in the mapping tables.
     providers: {

@@ -38,6 +38,11 @@ Names follow Segment's spec: Object + past-tense Action ("Booking Completed").
 6. **Campaigns.** `utm_*` from the landing URL go into `context.campaign` (analytics.js does
    this in the browser; checkout passes them on for the server events).
 
+7. **`quiz_events` is our raw funnel log, Segment feeds the tools.** The booking function
+   writes the same steps (session started, time held, booked) to Postgres for SQL and
+   retention we control (90 days). Not a second definition: the steps match the server
+   events above.
+
 ## Identity and context
 
 | Field | Browser | Server |

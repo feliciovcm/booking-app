@@ -226,10 +226,20 @@ describe("retries", () => {
   });
 
   it("does not retry a mutation after a 503, because it may have run", async () => {
+    const b = blvd();
+    const { sessionId: cartId } = await b.startSession(NOHO, PRP);
+    const [slot] = await b.availableTimes(cartId, "2026-11-25");
     failNext = ["503"];
-    const error = await blvd().startSession(NOHO, PRP).catch((e) => e);
+    const error = await b.hold(cartId, slot.id).catch((e) => e);
     expect(error).toMatchObject({ code: "UNAVAILABLE", vendorCode: "HTTP_503", retryable: true });
-    expect(calls.filter((c) => c.operation === "CreateCart")).toHaveLength(1);
+    expect(calls.filter((c) => c.operation === "ReserveCartBookableItems")).toHaveLength(1);
+  });
+
+  it("starts over with a new cart when starting a session fails: an extra empty cart books nothing", async () => {
+    failNext = ["503"];
+    const { sessionId } = await blvd().startSession(NOHO, PRP);
+    expect(sessionId).toBeTruthy();
+    expect(calls.filter((c) => c.operation === "CreateCart").map((c) => c.status)).toEqual([503, 200]);
   });
 
   it("gives up after maxRetries", async () => {
